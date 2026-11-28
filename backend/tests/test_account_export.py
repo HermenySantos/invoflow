@@ -6,6 +6,7 @@ import json
 import re
 import uuid
 import zipfile
+from decimal import Decimal
 
 import pytest
 from PIL import Image
@@ -83,6 +84,22 @@ def _csv_rows(zf: zipfile.ZipFile, name: str) -> list[list[str]]:
     return list(csv.reader(io.StringIO(text[1:]), delimiter=";"))
 
 
+# Portuguese Excel leaves these out of SUM. A leading minus is the sign of a
+# negative amount, so it is not one of these prefixes.
+_EXCEL_TEXT_PREFIXES = ("'", "=", "+", "@", "\t", "\r")
+_PT_AMOUNT = re.compile(r"-?\d+,\d{2}")
+
+
+def _excel_sum(cells: list[str]) -> Decimal:
+    """SUM the way Portuguese Excel does: only a pt-PT number counts."""
+    total = Decimal("0")
+    for cell in cells:
+        if cell[:1] in _EXCEL_TEXT_PREFIXES or _PT_AMOUNT.fullmatch(cell) is None:
+            continue
+        total += Decimal(cell.replace(",", "."))
+    return total
+
+
 def _all_text(zf: zipfile.ZipFile) -> str:
     return "\n".join([*zf.namelist(), *(zf.read(n).decode("latin-1") for n in zf.namelist())])
 
@@ -123,6 +140,39 @@ def test_owner_gets_every_document_vat_entry_and_receipt_file(client: TestClient
     account = json.loads(zf.read("conta.json"))
     assert account["email"] == "a@example.com"
     assert (account["documentos"], account["ficheiros"], account["registos_iva_vendas"]) == (2, 2, 2)
+
+
+def test_refund_row_stays_numeric_in_the_account_total(client: TestClient, db: Session):
+    headers = _headers("reembolso")
+    invoice = _receipt(client, headers, (20, 0, 0), "Fatura")
+    refund = _receipt(client, headers, (12, 50, 0), "Reembolso")
+    for doc_id, amount in ((invoice["id"], "20.00"), (refund["id"], "-12.50")):
+        row = db.get(Document, doc_id)
+        row.net_amount = None
+        row.vat_amount = None
+        row.vat_rate = None
+        row.gross_amount = Decimal(amount)
+    db.commit()
+
+    rows = _csv_rows(_export(client, headers), "documentos.csv")
+    header = rows[0]
+    by_vendor = {
+        row[header.index("Fornecedor")]: row[header.index("Bruto (EUR)")]
+        for row in rows[1:]
+    }
+    cells = [by_vendor["Fatura"], by_vendor["Reembolso"]]
+
+    assert _excel_sum(cells) == Decimal("7.50"), (
+        "Excel sums the amount column to 7,50; "
+        "if the refund were exported as text, that sum would be 20,00"
+    )
+    parsed = []
+    for cell in cells:
+        assert not cell.startswith("'"), cell
+        assert cell[:1] not in ("=", "+", "@", "\t", "\r"), cell
+        assert _PT_AMOUNT.fullmatch(cell), cell
+        parsed.append(Decimal(cell.replace(",", ".")))
+    assert parsed == [Decimal("20.00"), Decimal("-12.50")]
 
 
 def test_empty_account_gets_a_valid_zip_with_empty_files(client: TestClient):
