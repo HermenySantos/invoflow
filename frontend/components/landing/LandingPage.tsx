@@ -122,7 +122,6 @@ export function LandingPage() {
           <div className="landing-pilot-card">
             <p className="landing-pilot-price">{t.pilotPrice}</p>
             <p className="landing-pilot-period">{t.pilotPeriod}</p>
-            <p className="landing-pilot-founding">{t.pilotFounding}</p>
             <p className="landing-pack-title">{t.pilotIncludes}</p>
             <ul>
               <li>{t.pilotItem1}</li>
