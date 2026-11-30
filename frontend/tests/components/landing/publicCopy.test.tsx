@@ -41,7 +41,9 @@ describe('landing pilot and limits', () => {
     expect(screen.getByRole('heading', { name: 'Pack IVA' })).toBeInTheDocument();
     expect(screen.getByText('~190 €')).toBeInTheDocument();
     expect(screen.getByText('por trimestre')).toBeInTheDocument();
-    expect(screen.getByText(/primeiro trimestre com desconto/)).toBeInTheDocument();
+    expect(screen.queryByText(/primeiro trimestre com desconto/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/piloto fundador/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Founding-pilot offer/)).not.toBeInTheDocument();
     expect(screen.getByText('Carregar faturas e recibos')).toBeInTheDocument();
     expect(screen.getByText('Estimativa de IVA')).toBeInTheDocument();
     expect(screen.getByText(/pronto para o contabilista/)).toBeInTheDocument();

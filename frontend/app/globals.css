@@ -402,17 +402,10 @@
 }
 
 .landing-pilot-period,
-.landing-pilot-founding,
 .landing-pilot-note {
   margin-top: 0.45rem;
   color: var(--ff-text-muted);
   line-height: 1.45;
-}
-
-.landing-pilot-founding {
-  margin-top: 0.85rem;
-  color: var(--ff-text);
-  font-weight: 500;
 }
 
 .landing-pilot-card .landing-pack-title {
