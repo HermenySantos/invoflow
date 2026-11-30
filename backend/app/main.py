@@ -8,23 +8,25 @@ import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api import router as api_router
 from app.core.config import get_settings
-from app.core.database import Base, SessionLocal, add_missing_nullable_columns, engine
-from app.core.rate_limit import limiter
+from app.core.database import Base, SessionLocal, add_missing_nullable_columns, engine, get_db
+from app.core.db_errors import RETRY_AFTER_SECONDS, retryable
+from app.core.rate_limit import RATE_LIMITED_MESSAGE, RATE_LIMITS, limiter, retry_after_seconds
 from app.core.startup import get_environment_status, run_startup_checks
-from app.services.ocr import ocr_runtime_status, resolve_ocr_backend, tesseract_available
+from app.services.ocr import ocr_runtime_status, resolve_ocr_backend, tesseract_gap
 from app.services.processing import read_receipt, stuck_document_ids
 
 settings = get_settings()
@@ -47,6 +49,7 @@ def create_error_response(
     message: str,
     status_code: int,
     details: dict = None,
+    headers: dict = None,
 ) -> JSONResponse:
     """Create a standardized error response."""
     content = {
@@ -62,7 +65,7 @@ def create_error_response(
     if details:
         content["error"]["details"] = details
 
-    return JSONResponse(status_code=status_code, content=content)
+    return JSONResponse(status_code=status_code, content=content, headers=headers)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -117,7 +120,7 @@ async def lifespan(app: FastAPI):
     logger.info(
         f"Auth mock: {settings.auth_mock_mode}; "
         f"Storage mock: {settings.storage_mock_mode}; "
-        f"OCR backend: {backend} (tesseract installed: {tesseract_available()})"
+        f"OCR backend: {backend} (tesseract ready: {tesseract_gap() is None})"
     )
     env_status = get_environment_status()
     logger.info(f"Database: {env_status['database_type']}")
@@ -141,7 +144,17 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
+    seconds = retry_after_seconds(request) or 60
+    return create_error_response(
+        code="RATE_LIMITED",
+        message=RATE_LIMITED_MESSAGE.format(seconds=seconds),
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        headers={"Retry-After": str(seconds)},
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -163,6 +176,21 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
         code="DATABASE_INTEGRITY_ERROR",
         message="Database constraint violation",
         status_code=status.HTTP_409_CONFLICT,
+    )
+
+
+@app.exception_handler(OperationalError)
+async def operational_error_handler(request: Request, exc: OperationalError):
+    found = retryable(exc)
+    if found is None:
+        return await sqlalchemy_error_handler(request, exc)
+    code, message = found
+    logger.warning(f"Retryable database error ({code}): {exc}")
+    return create_error_response(
+        code=code,
+        message=message,
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Retry-After": RETRY_AFTER_SECONDS},
     )
 
 
@@ -296,24 +324,30 @@ async def health_check():
     return JSONResponse(status_code=_runtime_status_code(payload), content=payload)
 
 
-@app.get("/health/detailed")
-async def detailed_health_check():
-    """Detailed health check. Full environment status is only returned in debug mode."""
-    runtime = ocr_runtime_status()
-    code = _runtime_status_code(runtime)
-    if not settings.app_debug:
-        return JSONResponse(
-            status_code=code,
-            content={
-                "status": runtime["status"],
-                "message": "Detailed health checks disabled in production",
-            },
-        )
+def _database_reachable(db: Session) -> bool:
+    try:
+        db.execute(text("SELECT 1"))
+        return True
+    except Exception as exc:
+        # The exception text can carry the host, user or SQL; log only its type.
+        logger.warning("Readiness check: database unreachable (%s)", type(exc).__name__)
+        return False
 
-    return JSONResponse(
-        status_code=code,
-        content={
-            "status": runtime["status"],
-            "environment": get_environment_status(),
-        },
-    )
+
+@app.get("/health/detailed")
+@limiter.limit(RATE_LIMITS["health"])
+def detailed_health_check(request: Request, db: Session = Depends(get_db)):
+    """Readiness check: OCR runtime plus a database round trip. Full environment status is only returned in debug mode."""
+    runtime = ocr_runtime_status()
+    database_ok = _database_reachable(db)
+    overall = runtime["status"] if database_ok else "degraded"
+    code = _runtime_status_code({"status": overall})
+    content = {
+        "status": overall,
+        "checks": {"database": "ok" if database_ok else "down"},
+    }
+    if settings.app_debug:
+        content["environment"] = get_environment_status()
+    else:
+        content["message"] = "Detailed health checks disabled in production"
+    return JSONResponse(status_code=code, content=content)

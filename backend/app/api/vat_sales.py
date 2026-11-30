@@ -6,10 +6,11 @@ The summary endpoint uses this to compute estimated IVA payable.
 
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.rate_limit import RATE_LIMITS, limiter
 from app.core.security import get_current_user, CurrentUser
 from app.models.vat_sales import VatSalesEntry
 from app.schemas.vat_sales import (
@@ -24,7 +25,9 @@ router = APIRouter()
 
 
 @router.post("", response_model=VatSalesResponse, status_code=status.HTTP_201_CREATED)
-async def upsert_vat_sales(
+@limiter.limit(RATE_LIMITS["write"])
+def upsert_vat_sales(
+    request: Request,
     body: VatSalesCreate,
     db: Session = Depends(get_db),
     current_user: CurrentUser = Depends(get_current_user),
@@ -70,7 +73,7 @@ async def upsert_vat_sales(
 
 
 @router.get("", response_model=VatSalesListResponse)
-async def list_vat_sales(
+def list_vat_sales(
     year: Optional[int] = Query(None, ge=2020, le=2099),
     period_type: Optional[str] = Query(None, pattern="^(month|quarter)$"),
     db: Session = Depends(get_db),
@@ -90,7 +93,7 @@ async def list_vat_sales(
 
 
 @router.get("/{entry_id}", response_model=VatSalesResponse)
-async def get_vat_sales(
+def get_vat_sales(
     entry_id: str,
     db: Session = Depends(get_db),
     current_user: CurrentUser = Depends(get_current_user),
@@ -108,7 +111,9 @@ async def get_vat_sales(
 
 
 @router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_vat_sales(
+@limiter.limit(RATE_LIMITS["write"])
+def delete_vat_sales(
+    request: Request,
     entry_id: str,
     db: Session = Depends(get_db),
     current_user: CurrentUser = Depends(get_current_user),

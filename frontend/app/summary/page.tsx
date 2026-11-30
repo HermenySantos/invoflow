@@ -1,12 +1,19 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import Link from "next/link";
 import { AppLayout } from '@/components/layout/AppLayout';
 import { parseAmountInput } from "@/lib/amount";
 import { api, Summary, CategoryBreakdown } from "@/lib/api";
 import { isDemoMode } from "@/lib/demoUser";
+import { rateLimitWait, useRetryCountdown } from "@/lib/rateLimit";
+import { softDisabled } from "@/lib/softDisabled";
+import { rateLimitStatus } from "@/lib/rateLimitCopy";
+import { RateLimitNotice } from "@/components/RateLimitNotice";
 import { paymentDeadline } from "@/lib/deadlines";
 import { getExpenseCategoryInfo, getIrsSectorInfo } from "@/lib/categories";
+import { ReceiptSlipIcon } from "@/components/icons/ReceiptSlipIcon";
+import { RateLimitButtonText } from "@/components/RateLimitButtonText";
 import {
   Download,
   AlertCircle,
@@ -99,6 +106,9 @@ export default function SummaryPage() {
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const exportWait = useRetryCountdown();
+  // null until known; the summary is per period, so an empty period says nothing about the account.
+  const [hasAnyDocuments, setHasAnyDocuments] = useState<boolean | null>(null);
 
   // Period navigation
   const [periodType, setPeriodType] = useState<"month" | "quarter">("quarter");
@@ -138,6 +148,23 @@ export default function SummaryPage() {
       setIsLoading(false);
     }
   }, [periodType, year, periodValue]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getDocuments({ page_size: 1 })
+      .then((data) => {
+        if (!cancelled) setHasAnyDocuments(data.total > 0);
+      })
+      .catch((err) => {
+        console.error(err);
+        // Fall back to the full dashboard rather than hide a real account's figures.
+        if (!cancelled) setHasAnyDocuments(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     fetchSummary();
@@ -263,6 +290,11 @@ export default function SummaryPage() {
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error("Export failed:", err);
+      const wait = rateLimitWait(err);
+      if (wait !== null) {
+        exportWait.start(wait, rateLimitStatus(wait));
+        return;
+      }
       setExportError("Exportação falhou. Tente novamente.");
     } finally {
       setIsExporting(false);
@@ -271,9 +303,29 @@ export default function SummaryPage() {
 
   // ── Render ──
 
+  if (hasAnyDocuments === null) {
+    return (
+      <AppLayout title="IVA">
+        <div className="p-4 pb-8 md:px-0">
+          <LoadingSkeleton />
+        </div>
+      </AppLayout>
+    );
+  }
+
+  if (!hasAnyDocuments && !(summary && summary.total_documents > 0)) {
+    return (
+      <AppLayout title="IVA">
+        <div className="p-4 pb-8 md:px-0">
+          <FirstRunEmptyState />
+        </div>
+      </AppLayout>
+    );
+  }
+
   return (
     <AppLayout title="IVA">
-      <div className="p-4 space-y-4 pb-8">
+      <div className="p-4 space-y-4 pb-8 md:px-0">
         {/* ─── 1. Period Selector ─── */}
         <PeriodSelector
           periodType={periodType}
@@ -292,7 +344,7 @@ export default function SummaryPage() {
             {/* ─── 2. Main IVA Card (Hero) ─── */}
             <div className="card p-6 relative overflow-hidden">
               <div className="flex items-start justify-between mb-1">
-                <span className="text-sm font-medium text-gray-500">
+                <span className="text-sm font-medium text-[var(--ff-text-muted)]">
                   IVA estimado — {getPeriodLabel(periodType, year, periodValue)}
                 </span>
                 {hasVatOnSales &&
@@ -307,12 +359,12 @@ export default function SummaryPage() {
                   <div
                     className={clsx(
                       "text-4xl font-bold tracking-tight",
-                      isRefund ? "text-emerald-600" : "text-gray-900",
+                      isRefund ? "text-[var(--ff-positive)]" : "text-gray-900",
                     )}
                   >
                     {formatCurrency(summary.estimated_iva_payable)}
                   </div>
-                  <p className="text-sm text-gray-500 mt-1">
+                  <p className="text-sm text-[var(--ff-text-muted)] mt-1">
                     {isRefund ? "Reembolso estimado" : "Estimativa a pagar"}
                   </p>
                 </>
@@ -321,13 +373,13 @@ export default function SummaryPage() {
                   <p className="text-lg font-semibold text-gray-900 mt-2">
                     Falta o IVA das vendas
                   </p>
-                  <p className="text-sm text-gray-500 mt-1">
+                  <p className="text-sm text-[var(--ff-text-muted)] mt-1">
                     Sem ele não conseguimos estimar o IVA a pagar.
                   </p>
                   <button
                     type="button"
                     onClick={startEditingVatSales}
-                    className="mt-3 text-sm font-medium text-blue-600 hover:text-blue-700"
+                    className="mt-1 -mb-2.5 min-h-11 py-2.5 text-sm font-medium text-blue-600 hover:text-blue-700 touch-manipulation lg:min-h-0"
                   >
                     Introduzir IVA das vendas
                   </button>
@@ -348,7 +400,7 @@ export default function SummaryPage() {
               {/* Confidence badge */}
               <div className="flex items-center gap-3 mt-4 pt-3 border-t border-gray-100">
                 <ConfidenceBadge percent={summary.confidence_percent} />
-                <span className="text-xs text-gray-500">
+                <span className="text-xs text-[var(--ff-text-muted)]">
                   Baseado em {summary.ready_count} de {summary.total_documents}{" "}
                   documentos revistos
                 </span>
@@ -367,12 +419,32 @@ export default function SummaryPage() {
               </div>
               {parseFloat(summary.deductible_vat_pending) > 0 && (
                 <div className="flex items-center justify-between py-2.5">
-                  <span className="text-sm text-gray-500">
+                  <span className="text-sm text-[var(--ff-text-muted)]">
                     Em recibos por rever (fora da estimativa)
                   </span>
-                  <span className="text-sm text-gray-500">
+                  <span className="text-sm text-[var(--ff-text-muted)]">
                     {formatCurrency(summary.deductible_vat_pending)}
                   </span>
+                </div>
+              )}
+              {(summary.excluded_count ?? 0) > 0 && (
+                <div className="py-2.5">
+                  <p className="text-sm font-medium text-gray-900">
+                    Excluídos do IVA ({summary.excluded_count}) — por rever
+                  </p>
+                  <ul className="mt-1">
+                    {(summary.excluded_documents ?? []).map((item) => (
+                      <li key={item.id} className="min-w-0 break-words text-sm text-gray-600">
+                        <Link href={`/receipts/${item.id}`} className="inline-flex min-h-11 min-w-0 max-w-full items-center break-words py-2 underline touch-manipulation lg:inline-block lg:min-h-0">
+                          <span className="min-w-0 break-words">
+                            {item.vendor_name || "Sem fornecedor"}
+                            {item.invoice_number ? ` · ${item.invoice_number}` : ""}
+                          </span>
+                        </Link>
+                        <span className="text-[var(--ff-text-muted)]"> — {item.reason}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
               <div className="flex items-center justify-between py-2.5">
@@ -383,13 +455,13 @@ export default function SummaryPage() {
                   {isEditingVatSales ? (
                     /* ─── 4. VAT on Sales Input ─── */
                     <div className="flex items-center gap-1.5">
-                      <span className="text-sm text-gray-400">€</span>
+                      <span className="text-sm text-[var(--ff-text-muted)]">€</span>
                       <input
                         type="text"
                         inputMode="decimal"
                         value={vatSalesInput}
                         onChange={(e) => setVatSalesInput(e.target.value)}
-                        className="w-24 px-2 py-1 text-sm text-right border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                        className="w-24 min-h-11 px-2 py-1 text-sm text-right border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 lg:min-h-0"
                         placeholder="0,00"
                         autoFocus
                         onKeyDown={(e) => {
@@ -400,14 +472,14 @@ export default function SummaryPage() {
                       <button
                         onClick={handleSaveVatSales}
                         disabled={isSavingVatSales}
-                        className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 disabled:opacity-50"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center p-2.5 -my-2 rounded-md text-[var(--ff-positive)] hover:bg-emerald-50 disabled:opacity-50 touch-manipulation lg:min-h-0 lg:min-w-0"
                         aria-label="Guardar"
                       >
                         <Check className="w-4 h-4" />
                       </button>
                       <button
                         onClick={() => setIsEditingVatSales(false)}
-                        className="p-1 rounded-md text-gray-400 hover:bg-gray-100"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center p-2.5 -my-2 rounded-md text-[var(--ff-text-muted)] hover:bg-gray-100 touch-manipulation lg:min-h-0 lg:min-w-0"
                         aria-label="Cancelar"
                       >
                         <X className="w-4 h-4" />
@@ -422,7 +494,7 @@ export default function SummaryPage() {
                       </span>
                       <button
                         onClick={startEditingVatSales}
-                        className="p-1 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center p-3 -m-2 rounded-md text-[var(--ff-text-muted)] hover:text-gray-600 hover:bg-gray-100 touch-manipulation lg:min-h-0 lg:min-w-0"
                         aria-label="Editar IVA vendas"
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -438,7 +510,7 @@ export default function SummaryPage() {
                 <span
                   className={clsx(
                     "text-sm font-bold",
-                    isRefund ? "text-emerald-600" : "text-gray-900",
+                    isRefund ? "text-[var(--ff-positive)]" : "text-gray-900",
                   )}
                 >
                   {hasVatOnSales ? formatCurrency(summary.estimated_iva_payable) : "—"}
@@ -469,8 +541,8 @@ export default function SummaryPage() {
                     daysRemaining < 7
                       ? "text-red-600"
                       : daysRemaining <= 14
-                        ? "text-amber-600"
-                        : "text-emerald-600",
+                        ? "text-[var(--ff-warning)]"
+                        : "text-[var(--ff-positive)]",
                   )}
                 />
               </div>
@@ -484,8 +556,8 @@ export default function SummaryPage() {
                     daysRemaining < 7
                       ? "text-red-600"
                       : daysRemaining <= 14
-                        ? "text-amber-600"
-                        : "text-emerald-600",
+                        ? "text-[var(--ff-warning)]"
+                        : "text-[var(--ff-positive)]",
                   )}
                 >
                   {daysRemaining > 0
@@ -512,7 +584,7 @@ export default function SummaryPage() {
                 bgColor="bg-purple-50"
               />
               <StatCard
-                icon={<ShieldCheck className="w-4 h-4 text-emerald-600" />}
+                icon={<ShieldCheck className="w-4 h-4 text-[var(--ff-positive)]" />}
                 label="Dedutível"
                 value={formatCurrency(summary.deductible_vat)}
                 bgColor="bg-emerald-50"
@@ -542,7 +614,7 @@ export default function SummaryPage() {
                   count={summary.needs_review_count}
                 />
                 <StatusRow
-                  icon={<Clock className="w-4 h-4 text-gray-400" />}
+                  icon={<Clock className="w-4 h-4 text-[var(--ff-text-muted)]" />}
                   label="Em processamento"
                   count={summary.processing_count}
                 />
@@ -560,7 +632,7 @@ export default function SummaryPage() {
             {summary.warnings.length > 0 && (
               <div className="card p-4 bg-amber-50 border-amber-200">
                 <div className="flex items-start gap-3">
-                  <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                  <AlertCircle className="w-5 h-5 text-[var(--ff-warning)] flex-shrink-0 mt-0.5" />
                   <div className="flex-1 min-w-0">
                     <h3 className="font-medium text-amber-900">Atenção</h3>
                     <ul className="mt-1 text-sm text-amber-800 space-y-1">
@@ -603,18 +675,29 @@ export default function SummaryPage() {
                 <span className="text-sm text-red-800">{exportError}</span>
               </div>
             )}
+            <RateLimitNotice message={exportWait.message} />
 
             {/* ─── 9. Export Button ─── */}
             <div className="space-y-1.5">
               <button
+                {...softDisabled(isExporting || exportWait.seconds !== null)}
                 onClick={handleExport}
-                disabled={isExporting || summary.total_documents === 0}
+                disabled={summary.total_documents === 0}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >
-                <Download className="w-5 h-5" />
-                {isExporting ? "A gerar..." : "Enviar ao Contabilista"}
+                {exportWait.seconds !== null ? (
+                  <>
+                    <Clock className="w-5 h-5" aria-hidden="true" />
+                    <RateLimitButtonText seconds={exportWait.seconds} />
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-5 h-5" />
+                    {isExporting ? "A gerar..." : "Enviar ao Contabilista"}
+                  </>
+                )}
               </button>
-              <p className="text-xs text-center text-gray-400">
+              <p className="text-xs text-center text-[var(--ff-text-muted)]">
                 Inclui {summary.total_documents} recibo
                 {summary.total_documents !== 1 ? "s" : ""} · Período:{" "}
                 {getPeriodLabel(periodType, year, periodValue)}
@@ -646,14 +729,14 @@ function PeriodSelector({
     <div className="space-y-3">
       {/* Period type toggle */}
       <div className="flex items-center justify-center">
-        <div className="inline-flex bg-gray-100 rounded-lg p-0.5">
+        <div className="inline-flex bg-[var(--ff-toggle-track)] rounded-lg p-0.5">
           <button
             onClick={() => onToggleType('month')}
             className={clsx(
-              'px-4 py-1.5 text-sm font-medium rounded-md transition-colors',
+              'min-h-11 px-4 py-1.5 text-sm font-medium rounded-md transition-colors lg:min-h-0',
               periodType === 'month'
                 ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-500 hover:text-gray-700'
+                : 'text-[var(--ff-toggle-idle)] hover:text-gray-900'
             )}
           >
             Mês
@@ -661,10 +744,10 @@ function PeriodSelector({
           <button
             onClick={() => onToggleType('quarter')}
             className={clsx(
-              'px-4 py-1.5 text-sm font-medium rounded-md transition-colors',
+              'min-h-11 px-4 py-1.5 text-sm font-medium rounded-md transition-colors lg:min-h-0',
               periodType === 'quarter'
                 ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-500 hover:text-gray-700'
+                : 'text-[var(--ff-toggle-idle)] hover:text-gray-900'
             )}
           >
             Trimestre
@@ -676,7 +759,7 @@ function PeriodSelector({
       <div className="flex items-center justify-between">
         <button
           onClick={() => onNavigate('prev')}
-          className="p-2 rounded-lg hover:bg-gray-100 active:bg-gray-200 transition-colors touch-manipulation"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center p-2 rounded-lg hover:bg-gray-100 active:bg-gray-200 transition-colors touch-manipulation lg:min-h-0 lg:min-w-0"
           aria-label="Período anterior"
         >
           <ChevronLeft className="w-5 h-5 text-gray-600" />
@@ -686,7 +769,7 @@ function PeriodSelector({
         </span>
         <button
           onClick={() => onNavigate('next')}
-          className="p-2 rounded-lg hover:bg-gray-100 active:bg-gray-200 transition-colors touch-manipulation"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center p-2 rounded-lg hover:bg-gray-100 active:bg-gray-200 transition-colors touch-manipulation lg:min-h-0 lg:min-w-0"
           aria-label="Próximo período"
         >
           <ChevronRight className="w-5 h-5 text-gray-600" />
@@ -700,12 +783,16 @@ function ConfidenceBadge({ percent }: { percent: number }) {
   const radius = 14;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (percent / 100) * circumference;
-  const color = percent >= 80 ? 'text-emerald-500' : percent >= 50 ? 'text-amber-500' : 'text-red-500';
-  const strokeColor = percent >= 80 ? '#10b981' : percent >= 50 ? '#f59e0b' : '#ef4444';
+  const color =
+    percent <= 0
+      ? 'text-[var(--ff-text-muted)]'
+      : percent >= 80 ? 'text-[var(--ff-positive)]' : percent >= 50 ? 'text-[var(--ff-warning)]' : 'text-[var(--ff-danger)]';
+  const strokeColor =
+    percent <= 0 ? 'var(--ff-text-muted)' : percent >= 80 ? '#10b981' : percent >= 50 ? '#f59e0b' : '#ef4444';
 
   return (
-    <div className="relative w-10 h-10 flex-shrink-0">
-      <svg className="w-10 h-10 -rotate-90" viewBox="0 0 36 36">
+    <div className="relative w-12 h-12 flex-shrink-0">
+      <svg className="w-12 h-12 -rotate-90" viewBox="0 0 36 36">
         <circle
           cx="18"
           cy="18"
@@ -726,7 +813,7 @@ function ConfidenceBadge({ percent }: { percent: number }) {
           strokeLinecap="round"
         />
       </svg>
-      <span className={clsx('absolute inset-0 flex items-center justify-center text-[10px] font-bold', color)}>
+      <span className={clsx('absolute inset-0 flex items-center justify-center text-xs font-bold', color)}>
         {percent}%
       </span>
     </div>
@@ -750,7 +837,7 @@ function StatCard({
         <div className={clsx('w-7 h-7 rounded-lg flex items-center justify-center', bgColor)}>
           {icon}
         </div>
-        <p className="text-xs text-gray-500 font-medium">{label}</p>
+        <p className="text-xs text-[var(--ff-text-muted)] font-medium">{label}</p>
       </div>
       <p className="text-xl font-semibold text-gray-900">{value}</p>
     </div>
@@ -773,6 +860,21 @@ function StatusRow({
         <span className="text-sm text-gray-600">{label}</span>
       </div>
       <span className="text-sm font-medium text-gray-900">{count}</span>
+    </div>
+  );
+}
+
+function FirstRunEmptyState() {
+  return (
+    <div className="card p-8 text-center">
+      <ReceiptSlipIcon className="w-6 h-6 text-[var(--ff-accent)] mx-auto mb-4" />
+      <h2 className="text-lg font-medium text-gray-900 mb-1">Ainda sem recibos</h2>
+      <p className="text-[var(--ff-text-muted)] mb-4">
+        Carregue o primeiro recibo para ver aqui o resumo do IVA.
+      </p>
+      <Link href="/upload" className="btn-primary btn-md">
+        Carregar recibo
+      </Link>
     </div>
   );
 }
@@ -824,7 +926,7 @@ function DeductibleBadge({ pct }: { pct: number | undefined }) {
           ? "bg-emerald-100 text-emerald-700"
           : pct > 0
             ? "bg-amber-100 text-amber-700"
-            : "bg-gray-100 text-gray-500",
+            : "bg-gray-100 text-[var(--ff-text-muted)]",
       )}
     >
       {pct}%
@@ -885,8 +987,8 @@ function CategoryBreakdownSection({
                       {formatCurrency(item.total)}
                     </span>
                     {item.deductible_vat && (
-                      <span className="text-[10px] text-emerald-600 font-medium">
-                        estimativa {formatCurrency(item.deductible_vat)}
+                      <span className="text-[10px] text-[var(--ff-positive)] font-medium">
+                        IVA ded. {formatCurrency(item.deductible_vat)}
                       </span>
                     )}
                   </div>
@@ -901,10 +1003,10 @@ function CategoryBreakdownSection({
                   />
                 </div>
                 <div className="flex items-center justify-between mt-0.5">
-                  <span className="text-xs text-gray-500">
+                  <span className="text-xs text-[var(--ff-text-muted)]">
                     {item.count} recibo{item.count !== 1 ? "s" : ""}
                   </span>
-                  <span className="text-xs text-gray-500">
+                  <span className="text-xs text-[var(--ff-text-muted)]">
                     {pct.toFixed(0)}%
                   </span>
                 </div>
@@ -917,7 +1019,7 @@ function CategoryBreakdownSection({
       {items.length > 4 && (
         <button
           onClick={() => setExpanded(!expanded)}
-          className="w-full mt-3 flex items-center justify-center gap-1 text-sm text-gray-500 font-medium touch-manipulation py-1"
+          className="w-full mt-3 flex items-center justify-center gap-1 text-sm text-[var(--ff-text-muted)] font-medium touch-manipulation py-3"
         >
           {expanded ? (
             <>

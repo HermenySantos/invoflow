@@ -14,6 +14,13 @@ if settings.database_url.startswith("sqlite"):
     # SQLite + QueuePool + pool_size is a common local-dev crash.
     engine_kwargs = {}
 else:
+    # A session left idle inside a transaction keeps its row locks. Background
+    # OCR holds a transaction open across a read, so the limit is generous.
+    # No row-lock wait outlasts the e-Fatura pull's own 30 s wait; past it the
+    # request is a 503 the user can retry.
+    connect_args = {
+        "options": "-c idle_in_transaction_session_timeout=300000 -c lock_timeout=30000"
+    }
     engine_kwargs["pool_size"] = 5
     engine_kwargs["max_overflow"] = 10
 
@@ -61,8 +68,16 @@ def add_missing_nullable_columns(bind) -> list[str]:
             if not inspector.has_table(table.name):
                 continue
             existing = {column["name"] for column in inspector.get_columns(table.name)}
+            # A unique identity column belongs to Alembic. Adding it here would
+            # skip the index and make the later migration fail with DuplicateColumn.
+            unique_names = {
+                column.name
+                for index in table.indexes
+                if index.unique
+                for column in index.columns
+            }
             for column in table.columns:
-                if column.name in existing or not column.nullable:
+                if column.name in existing or not column.nullable or column.name in unique_names:
                     continue
                 column_type = column.type.compile(dialect=bind.dialect)
                 connection.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {column.name} {column_type}'))

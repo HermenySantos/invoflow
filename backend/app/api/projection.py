@@ -15,7 +15,15 @@ from app.models.document import Document
 from app.models.vat_sales import VatSalesEntry
 from app.schemas.projection import ProjectionResponse
 from app.services.categorization import deductible_vat_split
-from app.services.iva_adjust import credit_note_warnings, duplicate_warnings
+from app.schemas.summary import AcceptedSeriesMismatch, ExcludedDocument
+from app.services.iva_adjust import (
+    ACCEPTED_MISMATCH_HEADING,
+    EXCLUDED_HEADING,
+    accepted_series_mismatches,
+    credit_note_warnings,
+    duplicate_warnings,
+    projection_excluded,
+)
 from app.services.iva_projection import QuarterProjectionInput, project_quarter_to_date
 
 router = APIRouter()
@@ -28,7 +36,7 @@ def _effective_date(document: Document) -> date:
 
 
 @router.get("/projection", response_model=ProjectionResponse)
-async def get_projection(
+def get_projection(
     year: Optional[int] = None,
     quarter: Optional[int] = Query(None, ge=1, le=4),
     as_of: Optional[date] = None,
@@ -115,4 +123,27 @@ async def get_projection(
         projected_iva_payable=projection.projected_iva_payable,
         sales_basis=projection.sales_basis,
         warnings=credit_warnings,
+        excluded_heading=EXCLUDED_HEADING,
+        excluded_documents=[
+            ExcludedDocument(
+                id=str(document.id),
+                vendor_name=document.vendor_name,
+                invoice_number=document.invoice_number,
+                document_type=document.document_type or "unclassified",
+                status=document.status,
+                reason=reason,
+            )
+            for document, reason in projection_excluded(clipped, library)
+        ],
+        series_mismatch_heading=ACCEPTED_MISMATCH_HEADING,
+        series_mismatch_documents=[
+            AcceptedSeriesMismatch(
+                id=str(document.id),
+                vendor_name=document.vendor_name,
+                invoice_number=document.invoice_number,
+                document_type=document.document_type,
+                status=document.status,
+            )
+            for document in accepted_series_mismatches(clipped)
+        ],
     )

@@ -9,10 +9,14 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useUser, useClerk } from '@clerk/nextjs';
 import { DEMO_AUTH_KEY, demoUserId, readDemoUser } from '@/lib/demoUser';
+import { clearScrollMemory } from '@/lib/mainScroll';
+import { hardNavigate } from '@/lib/navigate';
 
 interface User {
   id: string;
   email: string;
+  /** Empty for demo users and for Clerk users without a name. */
+  name?: string;
 }
 
 interface AuthContextType {
@@ -20,7 +24,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   signIn: (email: string) => void;
-  signOut: () => void;
+  /** With redirectTo, leaves with a full page load so the sign-in redirect of protected pages cannot win. */
+  signOut: (redirectTo?: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -43,15 +48,21 @@ function MockAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = (email: string) => {
-    const demoEmail = email.trim() || 'demo@invoflow.test';
+    const demoEmail = email.trim();
+    if (!demoEmail) return;
     const demoUser: User = { id: demoUserId(demoEmail), email: demoEmail };
     setUser(demoUser);
     localStorage.setItem(DEMO_AUTH_KEY, JSON.stringify(demoUser));
   };
 
-  const signOut = () => {
-    setUser(null);
+  const signOut = (redirectTo?: string) => {
+    clearScrollMemory();
     localStorage.removeItem(DEMO_AUTH_KEY);
+    if (redirectTo) {
+      hardNavigate(redirectTo);
+      return;
+    }
+    setUser(null);
   };
 
   return (
@@ -77,6 +88,7 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
     ? {
         id: clerkUser.id,
         email: clerkUser.primaryEmailAddress?.emailAddress || '',
+        name: clerkUser.fullName?.trim() || '',
       }
     : null;
 
@@ -87,7 +99,10 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
         isAuthenticated: !!isSignedIn,
         isLoading: !isLoaded,
         signIn: () => {},
-        signOut: () => clerkSignOut(),
+        signOut: (redirectTo?: string) => {
+          clearScrollMemory();
+          void clerkSignOut(redirectTo ? { redirectUrl: redirectTo } : undefined);
+        },
       }}
     >
       {children}

@@ -24,7 +24,7 @@ Then open:
 - Upload (live demo): http://localhost:3000/upload
 - API health: http://localhost:8000/health
 
-Sign in with any email (mock auth). No Azure, Clerk, or R2 keys.
+Sign in with any email. Compose sets `MOCK_AUTH=1`, which is what turns mock auth on. No Azure, Clerk, or R2 keys.
 
 Stop with `Ctrl+C`, then `docker compose down`.
 
@@ -35,7 +35,7 @@ Needs Python 3.11+ and Node 18+. Tesseract is optional.
 On Debian/Ubuntu, install the venv module first if `python3 -m venv` fails:
 
 ```bash
-sudo apt-get install -y python3.12-venv python3-pip tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
+sudo apt-get install -y python3.12-venv python3-pip tesseract-ocr tesseract-ocr-por tesseract-ocr-eng poppler-utils
 ```
 
 ```bash
@@ -44,7 +44,7 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-# optional: cp .env.example .env
+cp .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -56,14 +56,16 @@ npm install
 npm run dev
 ```
 
+`npm run dev` signs in without Clerk. Demo notes on the page need `NEXT_PUBLIC_DEMO_AUTH=1` and an empty Clerk key. `npm run build` fails unless `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is set, or `NEXT_PUBLIC_DEMO_AUTH=1` is set on purpose.
+
 Open http://localhost:3000
 
-This path uses SQLite (`backend/invoflow.db`) and local files (`backend/mock_storage/`). If Tesseract is not installed, OCR falls back to mock data.
+This path uses SQLite (`backend/invoflow.db`) and local files (`backend/mock_storage/`). If Tesseract or the `por` and `eng` packs are missing, OCR uses mock data and logs a warning that names `tesseract-ocr`, `tesseract-ocr-por`, and `tesseract-ocr-eng`.
 
 Optional system OCR (Debian/Ubuntu):
 
 ```bash
-sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
+sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-eng poppler-utils
 ```
 
 Poetry is optional: `cd backend && poetry install && poetry run uvicorn app.main:app --reload --port 8000`.
@@ -72,7 +74,7 @@ Poetry is optional: `cd backend && poetry install && poetry run uvicorn app.main
 
 | Piece | Default | Paid optional |
 | --- | --- | --- |
-| Auth | Mock (any email) | Clerk |
+| Auth | Off unless `MOCK_AUTH=1` (Compose and `.env.example` set it) | Clerk |
 | Storage | Local `mock_storage/` | Cloudflare R2 (+ boto3) |
 | OCR | **Tesseract** if installed, else mock | Azure Document Intelligence |
 | LLM polish | Off | Local Ollama (`OLLAMA_BASE_URL`) |
@@ -91,10 +93,13 @@ IVA is an **estimate for review**, not a filing. Sales VAT is not entered in thi
 
 `OCR_BACKEND=auto|tesseract|mock|azure`
 
-- `auto` (default): Tesseract when the binary is present, otherwise mock.
-- `tesseract`: open-source OCR + Portuguese field extractor (NIF, dates, IVA 6/13/23).
-- `mock`: demo vendors/amounts, no image reading.
+- `auto` (default): Tesseract when the binary and the `por` and `eng` packs are present. Otherwise mock, with a warning in the log. `APP_ENV=production` refuses to start with `auto`.
+- `tesseract`: open-source OCR + Portuguese field extractor (NIF, dates, IVA 6/13/23). Startup fails when the binary crashes, when either language pack is missing, or when a pack does not load.
+- `mock`: demo vendors/amounts, no image reading. This choice does not log a fallback. `APP_ENV=production` refuses to start with `mock`.
 - `azure`: optional paid Document Intelligence. Ignored unless endpoint + key are set.
+- Any other value, including `tesseract-ocr`, is an error at startup. It is not treated as mock. `/health` reports `degraded`.
+
+`pytest -m ocr_corpus` with `OCR_CORPUS=1` runs Tesseract over the synthetic fixtures and writes `docs/ocr-accuracy.md`. The score counts two unique text layouts and leaves out qpdf copies, QR-only cells, and empty cells. The default `pytest` run skips that suite. The `ocr-corpus` CI job regenerates the report and fails if it differs from the committed file.
 
 Field extraction ideas (schema after OCR text) were adapted from the TaxHacker OSS pipeline. No proprietary blobs were copied.
 

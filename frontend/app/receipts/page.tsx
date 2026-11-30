@@ -2,19 +2,20 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { AppLayout } from '@/components/layout/AppLayout';
+import { PtDateInput } from '@/components/forms/PtDateInput';
 import { api, Document } from '@/lib/api';
 import {
   getExpenseCategoryInfo,
   EXPENSE_CATEGORY_LIST,
 } from "@/lib/categories";
 import {
-  Receipt,
   AlertCircle,
   AlertTriangle,
   CheckCircle,
   Clock,
   XCircle,
   ChevronRight,
+  Link2,
   RefreshCw,
   Search,
   Tag,
@@ -32,12 +33,31 @@ import {
 } from "lucide-react";
 import { clsx } from 'clsx';
 import Link from 'next/link';
+import { ReceiptSlipIcon } from '@/components/icons/ReceiptSlipIcon';
 
 // Map icon name strings to Lucide components
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   UtensilsCrossed, Car, Zap, Fuel, Heart, GraduationCap, Home,
   Briefcase, Megaphone, Wrench, Monitor, Tag,
 };
+
+// Warnings that hold until the user resolves an e-Fatura clash on this row.
+const EFATURA_CLASH_CODES = new Set(["efatura_not_imported", "efatura_identity_conflict"]);
+
+function reviewHoldText(review: NonNullable<Document["efatura_review"]>): string {
+  if (review.related_is_efatura) {
+    const vendor = review.related_vendor_name ? ` (${review.related_vendor_name})` : "";
+    const shown = review.related_invoice_number ?? "sem número";
+    if (review.related_original_number) {
+      return `Pode corresponder ao documento do e-Fatura ${review.related_original_number}${vendor}, que foi renumerado para ${shown}. Reveja os dois.`;
+    }
+    return `Pode corresponder ao documento do e-Fatura ${shown}${vendor}. Reveja os dois.`;
+  }
+  const parts = [review.related_invoice_number, review.related_vendor_name].filter(Boolean);
+  const receipt =
+    parts.length === 2 ? `${parts[0]} (${parts[1]})` : parts[0] ?? "sem número";
+  return `Pode corresponder ao recibo ${receipt}. Reveja os dois.`;
+}
 
 export default function ReceiptsPage() {
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -49,6 +69,10 @@ export default function ReceiptsPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const hasFilters = Boolean(activeCategory || search || dateFrom || dateTo);
+  // A new account sees only the first-run prompt; filters arrive with the first receipt
+  // and then stay, so clearing a filter that matched nothing does not unmount the inputs.
+  const [hasSeenDocuments, setHasSeenDocuments] = useState(false);
+  const showFilters = hasSeenDocuments || documents.length > 0 || hasFilters;
 
   // Search after the user pauses typing, not on every key.
   useEffect(() => {
@@ -68,6 +92,7 @@ export default function ReceiptsPage() {
         date_to: dateTo || undefined,
       });
       setDocuments(data.documents);
+      if (data.documents.length > 0) setHasSeenDocuments(true);
     } catch (err) {
       setError("Não foi possível carregar os recibos.");
       console.error(err);
@@ -171,43 +196,43 @@ export default function ReceiptsPage() {
 
   return (
     <AppLayout title="Recibos">
-      <section className="p-4" aria-label="Lista de recibos">
-        <div className="mb-3 space-y-2">
-          <label className="relative block">
-            <span className="sr-only">Procurar recibos</span>
-            <Search
-              className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Fornecedor, NIF ou nº da fatura"
-              className="input pl-9"
-            />
-          </label>
-          <div className="flex gap-2">
-            <label className="flex-1 text-xs text-gray-500">
-              De
+      <section className="p-4 md:px-0" aria-label="Lista de recibos">
+        {showFilters ? (
+          <div className="mb-3 space-y-2">
+            <label className="relative block">
+              <span className="sr-only">Procurar recibos</span>
+              <Search
+                className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
               <input
-                type="date"
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Fornecedor, NIF ou nº da fatura"
+                className="input pl-9"
+              />
+            </label>
+            <div className="flex gap-2">
+              <PtDateInput
+                label="De"
                 value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="input mt-1"
+                onChange={setDateFrom}
+                className="flex-1 min-w-0"
+                labelClassName="block text-xs text-gray-500"
+                inputClassName="input mt-1 min-h-11 lg:min-h-0"
               />
-            </label>
-            <label className="flex-1 text-xs text-gray-500">
-              Até
-              <input
-                type="date"
+              <PtDateInput
+                label="Até"
                 value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="input mt-1"
+                onChange={setDateTo}
+                className="flex-1 min-w-0"
+                labelClassName="block text-xs text-gray-500"
+                inputClassName="input mt-1 min-h-11 lg:min-h-0"
               />
-            </label>
+            </div>
           </div>
-        </div>
+        ) : null}
         {isLoading ? (
           <div
             className="space-y-3"
@@ -248,10 +273,7 @@ export default function ReceiptsPage() {
           </div>
         ) : documents.length === 0 && !hasFilters ? (
           <div className="card p-8 text-center">
-            <Receipt
-              className="w-16 h-16 text-gray-300 mx-auto mb-4"
-              aria-hidden="true"
-            />
+            <ReceiptSlipIcon className="w-6 h-6 text-[var(--ff-accent)] mx-auto mb-4" />
             <h2 className="text-lg font-medium text-gray-900 mb-1">
               Ainda sem recibos
             </h2>
@@ -264,12 +286,12 @@ export default function ReceiptsPage() {
           </div>
         ) : (
           <>
-            {/* Category filter chips */}
-            <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4 scrollbar-hide mb-1">
+            {/* Category filter chips: a swipeable row on a narrow phone; from sm they wrap so every chip stays reachable. */}
+            <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4 no-scrollbar mb-1 sm:flex-wrap sm:overflow-visible sm:mx-0 sm:px-0">
               <button
                 onClick={() => handleCategoryFilter(null)}
                 className={clsx(
-                  "flex-shrink-0 px-3 py-1.5 rounded-full text-sm font-medium transition-colors touch-manipulation",
+                  "flex-shrink-0 min-h-11 lg:min-h-10 px-4 py-2 rounded-full text-sm font-medium transition-colors touch-manipulation",
                   activeCategory === null
                     ? "bg-gray-900 text-white"
                     : "bg-gray-100 text-gray-600",
@@ -285,7 +307,7 @@ export default function ReceiptsPage() {
                     key={cat.key}
                     onClick={() => handleCategoryFilter(cat.key)}
                     className={clsx(
-                      "flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-colors touch-manipulation",
+                      "flex-shrink-0 flex items-center gap-1.5 min-h-11 lg:min-h-10 px-4 py-2 rounded-full text-sm font-medium transition-colors touch-manipulation",
                       isActive
                         ? `${cat.color} ${cat.textColor} ring-1 ring-current`
                         : "bg-gray-100 text-gray-600",
@@ -302,7 +324,7 @@ export default function ReceiptsPage() {
             <div className="flex justify-end mb-3">
               <button
                 onClick={() => fetchDocuments(activeCategory)}
-                className="btn-secondary btn-sm flex items-center gap-1"
+                className="btn-secondary btn-sm min-h-11 lg:min-h-0 flex items-center gap-1 touch-manipulation"
                 aria-label="Atualizar lista"
               >
                 <RefreshCw className="w-4 h-4" aria-hidden="true" />
@@ -313,10 +335,7 @@ export default function ReceiptsPage() {
             {/* Empty filtered state */}
             {documents.length === 0 && hasFilters ? (
               <div className="card p-6 text-center">
-                <Receipt
-                  className="w-12 h-12 text-gray-300 mx-auto mb-3"
-                  aria-hidden="true"
-                />
+                <ReceiptSlipIcon className="w-6 h-6 text-[var(--ff-accent)] mx-auto mb-3" />
                 <p className="text-gray-500">Nenhum recibo corresponde aos filtros</p>
                 <button
                   onClick={() => {
@@ -325,7 +344,7 @@ export default function ReceiptsPage() {
                     setDateFrom("");
                     setDateTo("");
                   }}
-                  className="btn-secondary btn-sm mt-3"
+                  className="btn-secondary btn-sm min-h-11 lg:min-h-0 mt-3 touch-manipulation"
                 >
                   Limpar filtros
                 </button>
@@ -354,13 +373,30 @@ export default function ReceiptsPage() {
                   doc.validation_warnings?.some(
                     (w) => w.severity === "warning",
                   );
+                const linkedAtPair = doc.linked_at_pair;
+                const linkedAtAria = linkedAtPair
+                  ? `, e-Fatura n.º ${linkedAtPair.invoice_number}`
+                  : "";
+                const reviewNote = doc.efatura_review
+                  ? reviewHoldText(doc.efatura_review)
+                  : null;
+                const heldNumber = reviewNote ? doc.invoice_number?.trim() || null : null;
+                const reviewAria = reviewNote
+                  ? `${heldNumber ? `, e-Fatura n.º ${heldNumber}` : ""}, Em revisão: ${reviewNote}`
+                  : "";
+                const efaturaClash = doc.validation_warnings?.find((w) =>
+                  EFATURA_CLASH_CODES.has(w.code),
+                );
+                const clashAria = efaturaClash
+                  ? `, e-Fatura por resolver: ${efaturaClash.message}`
+                  : "";
 
                 return (
                   <li key={doc.id}>
                     <Link
                       href={`/receipts/${doc.id}`}
                       className="card p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors"
-                      aria-label={`${vendorName}, ${date}, ${amount}, ${catInfo.label}, Estado: ${statusInfo.label}`}
+                      aria-label={`${vendorName}, ${date}, ${amount}, ${catInfo.label}, Estado: ${statusInfo.label}${linkedAtAria}${reviewAria}${clashAria}`}
                     >
                       {/* Category icon */}
                       <div
@@ -379,7 +415,7 @@ export default function ReceiptsPage() {
                           {statusInfo.icon}
                           <span className="sr-only">{statusInfo.label}</span>
                           {doc.fictional ? (
-                            <span className="text-xs text-amber-800">exemplo ilustrativo</span>
+                            <span className="text-xs text-amber-800">dados fictícios</span>
                           ) : null}
                           {hasError && (
                             <AlertTriangle
@@ -394,17 +430,54 @@ export default function ReceiptsPage() {
                             />
                           )}
                         </div>
-                        <div className="flex items-center gap-2 text-sm text-gray-500">
-                          <span>{date}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-medium text-gray-700">
-                            {amount}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className={`${catInfo.textColor} text-xs`}>
-                            {catInfo.label}
-                          </span>
+                        <div className="text-sm text-gray-500 sm:flex sm:items-start sm:gap-x-2">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:flex-shrink-0">
+                            <span>{date}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-gray-700">
+                              {amount}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className={`${catInfo.textColor} text-xs`}>
+                              {catInfo.label}
+                            </span>
+                          </div>
+                          {linkedAtPair ? (
+                            <span className="mt-1 flex w-full min-w-0 basis-full items-start gap-1 text-xs text-gray-500 sm:mt-0 sm:w-auto sm:max-w-full sm:basis-auto">
+                              <span className="hidden flex-shrink-0 sm:inline" aria-hidden="true">
+                                ·
+                              </span>
+                              <Link2
+                                className="w-3.5 h-3.5 flex-shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 break-words">
+                                e-Fatura {linkedAtPair.invoice_number}
+                              </span>
+                            </span>
+                          ) : null}
                         </div>
+                        {reviewNote ? (
+                          <p className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1 text-xs text-amber-800">
+                            <span className="flex-shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-medium">
+                              Em revisão
+                            </span>
+                            {heldNumber ? (
+                              <span className="min-w-0 break-words font-medium">
+                                e-Fatura {heldNumber}
+                              </span>
+                            ) : null}
+                            <span className="min-w-0 break-words">{reviewNote}</span>
+                          </p>
+                        ) : null}
+                        {efaturaClash ? (
+                          <p className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1 text-xs text-amber-800">
+                            <span className="flex-shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-medium">
+                              e-Fatura por resolver
+                            </span>
+                            <span className="min-w-0 break-words">{efaturaClash.message}</span>
+                          </p>
+                        ) : null}
                       </div>
 
                       <ChevronRight

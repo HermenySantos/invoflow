@@ -19,8 +19,13 @@ from app.core.security import get_current_user, CurrentUser
 from app.models.user import User
 from app.models.document import Document
 from app.models.vat_sales import VatSalesEntry
-from app.schemas.summary import SummaryResponse, CategoryBreakdown
-from app.api.documents import get_or_create_user
+from app.schemas.summary import AcceptedSeriesMismatch, SummaryResponse, CategoryBreakdown, ExcludedDocument
+from app.api.documents import (
+    EFATURA_IDENTITY_CONFLICT,
+    EFATURA_NOT_IMPORTED,
+    efatura_hold_warnings,
+    get_or_create_user,
+)
 from app.services.categorization import (
     get_expense_category_label,
     get_irs_sector_label,
@@ -28,7 +33,15 @@ from app.services.categorization import (
     deductible_vat_split,
     effective_deductible_pct,
 )
-from app.services.iva_adjust import contributions, credit_note_warnings, duplicate_warnings
+from app.services.iva_adjust import (
+    ACCEPTED_MISMATCH_HEADING,
+    accepted_series_mismatches,
+    contributions,
+    credit_note_warnings,
+    duplicate_loser_ids,
+    duplicate_warnings,
+    listing_reason,
+)
 from app.services.validation import validate_period_documents
 
 router = APIRouter()
@@ -38,6 +51,29 @@ def _format_eur(amount: Decimal) -> str:
     """1234.5 -> "1.234,50 €" (pt-PT)."""
     whole, cents = f"{amount:,.2f}".split(".")
     return f"{whole.replace(',', '.')},{cents} €"
+
+
+def _efatura_hold_summary(db: Session, user_id: str, documents: list[Document]) -> list[str]:
+    """One line per kind of unresolved e-Fatura clash on this period's rows."""
+    in_period = {document.id for document in documents if document.deleted_at is None}
+    codes: dict[str, int] = defaultdict(int)
+    for document_id, held in efatura_hold_warnings(db, user_id).items():
+        if document_id not in in_period:
+            continue
+        for code in {warning["code"] for warning in held}:
+            codes[code] += 1
+    lines = []
+    if codes[EFATURA_NOT_IMPORTED]:
+        lines.append(
+            f"{codes[EFATURA_NOT_IMPORTED]} recibo(s) com uma fatura do e-Fatura por importar "
+            "— reveja-os"
+        )
+    if codes[EFATURA_IDENTITY_CONFLICT]:
+        lines.append(
+            f"{codes[EFATURA_IDENTITY_CONFLICT]} documento(s) do e-Fatura com a mesma fatura "
+            "— o IVA pode estar a contar duas vezes; reveja-os"
+        )
+    return lines
 
 
 def _get_vat_on_sales(
@@ -62,7 +98,7 @@ def _get_vat_on_sales(
 
 
 @router.get("", response_model=SummaryResponse)
-async def get_summary(
+def get_summary(
     period_type: str = Query("quarter", pattern="^(month|quarter)$"),
     year: Optional[int] = None,
     month: Optional[int] = Query(None, ge=1, le=12),
@@ -124,12 +160,6 @@ async def get_summary(
     
     # ── Counts ──
     total_documents = len(documents)
-    ready_count = sum(1 for d in documents if d.status == "ready")
-    needs_review_count = sum(1 for d in documents if d.status == "needs_review")
-    processing_count = sum(1 for d in documents if d.status == "processing")
-    failed_count = sum(1 for d in documents if d.status == "failed")
-    
-    # ── Totals (only ready + needs_review) ──
     valid_docs = [d for d in documents if d.status in ("ready", "needs_review", "accountant_review")]
     library = (
         db.query(Document)
@@ -138,7 +168,30 @@ async def get_summary(
         .filter(Document.status.in_(("ready", "needs_review", "accountant_review")))
         .all()
     )
-
+    loser_ids = duplicate_loser_ids(valid_docs, library)
+    excluded = []
+    for document in valid_docs:
+        reason = listing_reason(document, loser_ids=loser_ids)
+        if reason is None:
+            continue
+        excluded.append(
+            ExcludedDocument(
+                id=document.id,
+                vendor_name=document.vendor_name,
+                invoice_number=document.invoice_number,
+                document_type=document.document_type,
+                status=document.status,
+                reason=reason,
+            )
+        )
+    ready_count = sum(
+        1 for d in documents if d.status == "ready" and listing_reason(d, loser_ids=loser_ids) is None
+    )
+    needs_review_count = sum(1 for d in documents if d.status == "needs_review")
+    processing_count = sum(1 for d in documents if d.status == "processing")
+    failed_count = sum(1 for d in documents if d.status == "failed")
+    
+    # ── Totals (only ready + needs_review) ──
     counted = contributions(valid_docs, library)
     total_gross = sum((row.gross for row in counted), Decimal(0))
     total_net = sum((row.net for row in counted), Decimal(0))
@@ -186,6 +239,7 @@ async def get_summary(
     warnings = [w["message"] for w in warning_objects]
     warnings.extend(credit_note_warnings(valid_docs, library))
     warnings.extend(duplicate_warnings(valid_docs, library))
+    warnings.extend(_efatura_hold_summary(db, user.id, documents))
     
     # ── Category breakdowns ──
     expense_totals: dict[str, dict] = defaultdict(lambda: {"count": 0, "total": Decimal(0), "vat": Decimal(0), "deductible": Decimal(0)})
@@ -245,6 +299,19 @@ async def get_summary(
         period_value=period_value,
         total_documents=total_documents,
         ready_count=ready_count,
+        excluded_count=len(excluded),
+        excluded_documents=excluded,
+        series_mismatch_heading=ACCEPTED_MISMATCH_HEADING,
+        series_mismatch_documents=[
+            AcceptedSeriesMismatch(
+                id=str(document.id),
+                vendor_name=document.vendor_name,
+                invoice_number=document.invoice_number,
+                document_type=document.document_type,
+                status=document.status,
+            )
+            for document in accepted_series_mismatches(valid_docs)
+        ],
         needs_review_count=needs_review_count,
         processing_count=processing_count,
         failed_count=failed_count,

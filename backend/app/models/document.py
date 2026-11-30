@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, date
 from decimal import Decimal
-from sqlalchemy import Column, String, DateTime, Date, Numeric, ForeignKey, Text, Integer
+from sqlalchemy import Boolean, Column, Index, String, DateTime, Date, Numeric, ForeignKey, Text, Integer, false as sql_false, text as sql_text
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -30,6 +30,16 @@ class Document(Base):
     vendor_name = Column(String(255), nullable=True)
     vendor_nif = Column(String(20), nullable=True)  # Portuguese tax ID
     invoice_number = Column(String(100), nullable=True)
+    # FT, FS, FR, NC, ND, or unclassified. Amounts stay non-negative; NC is the minus.
+    # A missing type is unclassified, which is left out of the IVA totals.
+    document_type = Column(
+        String(20), nullable=False, default="unclassified", server_default="unclassified"
+    )
+    # Prefill for the review screen. Never used for netting or confirmation.
+    suggested_type = Column(String(20), nullable=True)
+    suggested_invoice_number = Column(String(100), nullable=True)
+    # Raw AT code when the QR or e-Fatura type is not one we confirm (PF, OR, RG, GT, …).
+    at_document_type = Column(String(16), nullable=True)
     document_date = Column(Date, nullable=True)
     
     # Amounts (in EUR)
@@ -51,6 +61,16 @@ class Document(Base):
     # User-set VAT deductible % (0-100), e.g. 0 for a passenger-car repair
     # (CIVA art. 21(1)(a)). None means use the category rule.
     deductible_pct_override = Column(Integer, nullable=True)
+    # The user kept a printed FT/FS/FR pair whose series does not match the type.
+    # Only when the row has no QR pair, no e-Fatura link and no stored AT type.
+    # Cleared when a QR or e-Fatura pair arrives. Downgrading migration 010
+    # drops this column; the audit log keeps the acceptance. Listed in exports.
+    series_mismatch_accepted = Column(
+        Boolean, nullable=False, default=False, server_default=sql_false()
+    )
+    # Set on an e-Fatura document: nif|type|number. Empty on scans.
+    # Unique among live rows. Deleted rows may share it.
+    at_invoice_identity = Column(String(200), nullable=True)
     
     # Timestamps
     # Set instead of deleting: invoices must be kept (10 years in Portugal), so
@@ -60,6 +80,17 @@ class Document(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
+    __table_args__ = (
+        Index(
+            "uq_documents_at_invoice_identity",
+            "user_id",
+            "at_invoice_identity",
+            unique=True,
+            postgresql_where=sql_text("deleted_at IS NULL"),
+            sqlite_where=sql_text("deleted_at IS NULL"),
+        ),
+    )
+
     # Relationships
     user = relationship("User", back_populates="documents")
     

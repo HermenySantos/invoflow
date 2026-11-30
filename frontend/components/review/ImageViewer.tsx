@@ -10,6 +10,7 @@ import {
   FileText,
   Loader2
 } from 'lucide-react';
+import { ModalLayer } from '@/components/layout/ModalLayer';
 
 interface ImageViewerProps {
   src: string | null;
@@ -17,6 +18,8 @@ interface ImageViewerProps {
   mimeType?: string;
   filename?: string;
   className?: string;
+  /** Natural pixel size once the image has loaded. */
+  onIntrinsicSize?: (width: number, height: number) => void;
 }
 
 const ZOOM_LEVELS = [1, 1.5, 2, 2.5, 3];
@@ -28,7 +31,8 @@ export function ImageViewer({
   alt = 'Pré-visualização do documento',
   mimeType,
   filename,
-  className = ''
+  className = '',
+  onIntrinsicSize,
 }: ImageViewerProps) {
   const [zoomIndex, setZoomIndex] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -40,17 +44,27 @@ export function ImageViewer({
   
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
   const lastTouchDistance = useRef<number | null>(null);
+  const onIntrinsicSizeRef = useRef(onIntrinsicSize);
+
+  useEffect(() => {
+    onIntrinsicSizeRef.current = onIntrinsicSize;
+  }, [onIntrinsicSize]);
 
   const zoom = ZOOM_LEVELS[zoomIndex];
   const isPdf = mimeType?.includes('pdf');
 
-  // Reset state when src changes
+  // Reset state when src changes. A cached image can already be complete before onLoad.
   useEffect(() => {
     setIsLoading(true);
     setHasError(false);
     setZoomIndex(0);
     setPosition({ x: 0, y: 0 });
+    const img = imageRef.current;
+    if (img?.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      onIntrinsicSizeRef.current?.(img.naturalWidth, img.naturalHeight);
+    }
   }, [src]);
 
   const handleZoomIn = useCallback(() => {
@@ -160,8 +174,6 @@ export function ImageViewer({
         handleZoomIn();
       } else if (e.key === '-') {
         handleZoomOut();
-      } else if (e.key === 'Escape') {
-        setIsFullscreen(false);
       }
     };
 
@@ -169,9 +181,13 @@ export function ImageViewer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isFullscreen, handleZoomIn, handleZoomOut]);
 
-  const handleImageLoad = () => {
+  const handleImageLoad = (event: React.SyntheticEvent<HTMLImageElement>) => {
     setIsLoading(false);
     setHasError(false);
+    const img = event.currentTarget;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      onIntrinsicSizeRef.current?.(img.naturalWidth, img.naturalHeight);
+    }
   };
 
   const handleImageError = () => {
@@ -185,7 +201,7 @@ export function ImageViewer({
       <div className={`relative bg-gray-100 rounded-xl flex flex-col items-center justify-center p-8 ${className}`}>
         <FileText className="w-16 h-16 text-gray-400 mb-3" />
         <p className="text-sm font-medium text-gray-700">{filename || 'Documento PDF'}</p>
-        <p className="text-xs text-gray-500 mt-1">Pré-visualização de PDF indisponível</p>
+        <p className="text-xs text-[var(--ff-text-muted)] mt-1">Pré-visualização de PDF indisponível</p>
         {src && (
           <a 
             href={src} 
@@ -205,7 +221,7 @@ export function ImageViewer({
     return (
       <div className={`relative bg-gray-100 rounded-xl flex flex-col items-center justify-center p-8 ${className}`}>
         <FileText className="w-16 h-16 text-gray-300 mb-3" />
-        <p className="text-sm text-gray-500">No image available</p>
+        <p className="text-sm text-[var(--ff-text-muted)]">Sem imagem disponível</p>
       </div>
     );
   }
@@ -213,7 +229,7 @@ export function ImageViewer({
   const imageContent = (
     <div
       ref={containerRef}
-      className={`relative overflow-hidden ${isFullscreen ? 'w-full h-full' : 'rounded-xl'} ${className}`}
+      className={`relative overflow-hidden ${isFullscreen ? 'h-full w-full' : `rounded-xl ${className}`}`}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
@@ -235,7 +251,7 @@ export function ImageViewer({
       {hasError && (
         <div className="absolute inset-0 bg-gray-100 flex flex-col items-center justify-center">
           <FileText className="w-12 h-12 text-gray-400 mb-2" />
-          <p className="text-sm text-gray-500">Não foi possível carregar a imagem</p>
+          <p className="text-sm text-[var(--ff-text-muted)]">Não foi possível carregar a imagem</p>
         </div>
       )}
 
@@ -259,7 +275,7 @@ export function ImageViewer({
         <button
           onClick={(e) => { e.stopPropagation(); handleZoomOut(); }}
           disabled={zoomIndex === MIN_ZOOM}
-          className="p-1.5 text-white hover:bg-white/20 rounded disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          className="p-3.5 lg:p-2.5 text-white hover:bg-white/20 rounded touch-manipulation disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           aria-label="Reduzir"
         >
           <ZoomOut className="w-4 h-4" />
@@ -272,7 +288,7 @@ export function ImageViewer({
         <button
           onClick={(e) => { e.stopPropagation(); handleZoomIn(); }}
           disabled={zoomIndex === MAX_ZOOM}
-          className="p-1.5 text-white hover:bg-white/20 rounded disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          className="p-3.5 lg:p-2.5 text-white hover:bg-white/20 rounded touch-manipulation disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           aria-label="Ampliar"
         >
           <ZoomIn className="w-4 h-4" />
@@ -281,8 +297,9 @@ export function ImageViewer({
         <div className="w-px h-4 bg-white/30 mx-1" />
 
         <button
+          ref={fullscreenButtonRef}
           onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
-          className="p-1.5 text-white hover:bg-white/20 rounded transition-colors"
+          className="p-3.5 lg:p-2.5 text-white hover:bg-white/20 rounded touch-manipulation transition-colors"
           aria-label={isFullscreen ? 'Sair do ecrã inteiro' : 'Ver em ecrã inteiro'}
         >
           {isFullscreen ? (
@@ -293,10 +310,10 @@ export function ImageViewer({
         </button>
       </div>
 
-      {/* Tap to expand hint on mobile */}
+      {/* Double-tap zoom hint on mobile; at the top, as the 44 px zoom controls fill the bottom of a 360 px viewer */}
       {!isFullscreen && zoom === 1 && (
-        <div className="absolute bottom-3 left-3 text-xs text-white bg-black/50 backdrop-blur-sm px-2 py-1 rounded-md lg:hidden pointer-events-none">
-          Tap to expand
+        <div className="absolute top-3 left-3 text-xs text-white bg-black/50 backdrop-blur-sm px-2 py-1 rounded-md lg:hidden pointer-events-none">
+          Toque duas vezes para ampliar
         </div>
       )}
     </div>
@@ -305,11 +322,22 @@ export function ImageViewer({
   // Fullscreen modal
   if (isFullscreen) {
     return (
-      <div className="fixed inset-0 z-[100] bg-black flex items-center justify-center">
+      <ModalLayer
+        layer="viewer"
+        onClose={toggleFullscreen}
+        returnFocusRef={fullscreenButtonRef}
+        closeOnBackdrop={false}
+        className="bg-black flex items-center justify-center"
+      >
         {/* Close button */}
         <button
           onClick={toggleFullscreen}
-          className="absolute top-4 right-4 z-10 p-2 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors"
+          className="absolute top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full"
+          style={{
+            backgroundColor: 'rgba(0, 0, 0, 0.72)',
+            border: '1px solid rgba(255, 255, 255, 0.2)',
+            color: '#ffffff',
+          }}
           aria-label="Fechar ecrã inteiro"
         >
           <X className="w-6 h-6" />
@@ -317,13 +345,13 @@ export function ImageViewer({
 
         {/* Filename */}
         {filename && (
-          <div className="absolute top-4 left-4 text-white text-sm bg-black/50 backdrop-blur-sm px-3 py-1.5 rounded-lg">
+          <div className="absolute top-[calc(1rem+env(safe-area-inset-top,0px))] left-4 max-w-[calc(100%-5.5rem)] truncate text-white text-sm bg-black/50 backdrop-blur-sm px-3 py-1.5 rounded-lg">
             {filename}
           </div>
         )}
 
         {imageContent}
-      </div>
+      </ModalLayer>
     );
   }
 

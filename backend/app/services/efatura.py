@@ -8,29 +8,40 @@ purchases and link rows.
 from __future__ import annotations
 
 import json
+import logging
 import re
+import unicodedata
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal, Optional, Protocol, Sequence
+from typing import Callable, Literal, Optional, Protocol, Sequence
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+logger = logging.getLogger(__name__)
+
+from app.core.db_errors import is_interrupted, sqlstate
+from app.models.audit_log import AuditLog
 from app.models.document import Document
 from app.models.efatura import EfaturaLink, EfaturaSubject
-from app.services.audit import log_auto_categorize, log_event
+from app.models.user import User
+from app.schemas.document import fold_series_text, parse_document_number
+from app.services.audit import drop_accepted_series_mismatch, log_auto_categorize, log_event
 from app.services.categorization import categorize_document
 
-DocumentType = Literal["FT", "FS", "FR", "NC", "ND"]
+DocumentType = Literal["FT", "FS", "FR", "NC", "ND", "PF", "OR", "RG", "GT"]
 FiscalStatus = Literal["normal", "cancelled", "invoiced"]
 PartyRole = Literal["acquirer", "issuer", "not_party"]
 
-_DOCUMENT_TYPES = ("FT", "FS", "FR", "NC", "ND")
+_DOCUMENT_TYPES = ("FT", "FS", "FR", "NC", "ND", "PF", "OR", "RG", "GT")
 _FISCAL_STATUSES = ("normal", "cancelled", "invoiced")
 _STORABLE_TYPES = ("FT", "FS", "FR", "ND")
+_REVIEW_TYPES = ("PF", "OR", "RG", "GT")
+_CONCRETE_AT_TYPES = frozenset({"FT", "FS", "FR", "NC", "ND"})
 _STORABLE_FISCAL = ("normal", "invoiced")
 _NIF = re.compile(r"^\d{9}$")
 _CENT = Decimal("0.01")
@@ -196,14 +207,19 @@ def import_purchases(
     user_id: str,
     taxpayer_nif: str,
     invoices: Sequence[EFaturaInvoice],
+    after_invoice: Optional[Callable[[EFaturaInvoice], None]] = None,
 ) -> ImportResult:
     """Store acquirer purchases on Document and record every row on a link.
 
-    The caller commits. This function flushes and uses a savepoint per invoice.
+    The caller commits. This function does not. Each invoice runs in a savepoint,
+    so a failed invoice does not undo the caller's uncommitted work or the other
+    invoices. ``after_invoice`` is a test hook, called inside the savepoint.
     """
     if not _NIF.fullmatch(taxpayer_nif or ""):
         raise ValueError("taxpayer_nif must be 9 digits")
 
+    # The edits read below must hold until commit, so no identity edit may land mid-pull.
+    lock_account(db, user_id, wait_seconds=PULL_LOCK_WAIT_SECONDS)
     subject = db.query(EfaturaSubject).filter(EfaturaSubject.user_id == user_id).one_or_none()
     if subject is None:
         subject = EfaturaSubject(
@@ -224,21 +240,52 @@ def import_purchases(
     skipped: list[Skipped] = []
     warnings: list[str] = []
 
+    edits = _user_edits(db, user_id)
+    _align_edited_at_rows(db, user_id, edits)
+    known = _known_at_invoices(db, user_id, invoices, edits)
     for invoice in invoices:
-        try:
-            with db.begin_nested():
-                outcome = _import_one(db, user_id=user_id, taxpayer_nif=taxpayer_nif, invoice=invoice)
-                db.flush()
-        except IntegrityError:
-            link = (
-                db.query(EfaturaLink)
-                .filter(
-                    EfaturaLink.user_id == user_id,
-                    EfaturaLink.source_key == _source_key(invoice),
+        outcome = None
+        key = _source_key(invoice)
+        for attempt in range(2):
+            try:
+                with db.begin_nested():
+                    outcome = _import_one(
+                        db,
+                        user_id=user_id,
+                        taxpayer_nif=taxpayer_nif,
+                        invoice=invoice,
+                        known=known,
+                        edits=edits,
+                    )
+                    db.flush()
+                    if after_invoice is not None:
+                        after_invoice(invoice)
+                break
+            except OperationalError as exc:
+                if not is_pg_deadlock(exc):
+                    raise
+                logger.warning("e-Fatura import deadlock on %s; retrying", key)
+                if attempt == 0:
+                    continue
+                logger.warning("e-Fatura import deadlock on %s; recorded as failed", key)
+                warning = "A importação deste documento falhou após duas tentativas."
+                skipped.append(Skipped(key, "deadlock", warning))
+                warnings.append(f"{key}: {warning}")
+                outcome = None
+                break
+            except IntegrityError:
+                link = (
+                    db.query(EfaturaLink)
+                    .filter(
+                        EfaturaLink.user_id == user_id,
+                        EfaturaLink.source_key == key,
+                    )
+                    .one_or_none()
                 )
-                .one_or_none()
-            )
-            unchanged.append(_source_key(invoice) if link is None else link.source_key)
+                unchanged.append(key if link is None else link.source_key)
+                outcome = None
+                break
+        if outcome is None:
             continue
 
         if outcome.kind == "created" and outcome.document_id:
@@ -249,7 +296,7 @@ def import_purchases(
             unchanged.append(outcome.source_key)
         elif outcome.kind == "skipped":
             skipped.append(Skipped(outcome.source_key, outcome.outcome, outcome.warning))
-        if outcome.warning and outcome.kind in ("linked", "skipped", "unchanged"):
+        if outcome.warning and outcome.kind in ("linked", "skipped", "unchanged", "created"):
             warnings.append(outcome.warning)
 
     return ImportResult(
@@ -259,6 +306,97 @@ def import_purchases(
         skipped=tuple(skipped),
         warnings=tuple(warnings),
     )
+
+
+EDIT_LOCK_WAIT_SECONDS = 10
+PULL_LOCK_WAIT_SECONDS = 30
+LOCK_HOLDER_IDLE_SECONDS = 30
+LOCK_HOLDER_STATEMENT_SECONDS = 60
+MAX_LOCK_WAITERS = 3
+# application_name is capped at 63 bytes: prefix, 36-byte id, role, epoch ms.
+_LOCK_TAG = "ifl:"
+
+
+class AccountBusy(Exception):
+    """The account lock was not free within the wait. The transaction is aborted."""
+
+
+def lock_account(db: Session, user_id: str, *, wait_seconds: int) -> None:
+    """Serialise a pull with the account's edits that change how its rows match.
+
+    A pull reads the account's user edits once, at its start. A PATCH that
+    renumbers a row must not commit between that read and the pull's commit.
+    Both take this lock first, before any document or link lock.
+
+    The lock is FOR NO KEY UPDATE, so inserting a receipt, a VAT-on-sales
+    entry or an AT row for the account (a foreign-key check) never waits on it.
+
+    On Postgres the wait is bounded, and so is the holder: a holder that goes
+    idle or runs one statement past its limit is ended by the server, which
+    frees the lock. Waiters share one budget, counted from the earliest of the
+    current holder's start and the oldest waiter's start, in every worker, so
+    a retry does not wait the whole budget again. Past MAX_LOCK_WAITERS, or
+    once the budget is spent, a waiter only tries the lock once. Raises
+    AccountBusy when the lock is not free in time.
+    """
+    query = db.query(User.id).filter(User.id == user_id)
+    if db.get_bind().dialect.name != "postgresql":
+        query.with_for_update(key_share=True).one_or_none()
+        return
+    remaining_ms = _shared_wait_ms(db, user_id, wait_seconds)
+    try:
+        if remaining_ms <= 0:
+            query.with_for_update(key_share=True, nowait=True).one_or_none()
+        else:
+            _tag_lock(db, user_id, "w")
+            # lock_timeout restarts for each lock in the queue (the tuple, then
+            # the holder), so only statement_timeout bounds the whole wait.
+            db.execute(text(f"SET LOCAL lock_timeout = '{int(remaining_ms)}ms'"))
+            db.execute(text(f"SET LOCAL statement_timeout = '{int(remaining_ms)}ms'"))
+            query.with_for_update(key_share=True).one_or_none()
+    except OperationalError as exc:
+        if _sqlstate(exc) in {"55P03", "57014"}:
+            raise AccountBusy(user_id) from exc
+        raise
+    _tag_lock(db, user_id, "h")
+    db.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
+    db.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = '{LOCK_HOLDER_IDLE_SECONDS}s'"))
+    db.execute(text(f"SET LOCAL statement_timeout = '{LOCK_HOLDER_STATEMENT_SECONDS}s'"))
+
+
+def _tag_lock(db: Session, user_id: str, role: str) -> None:
+    """Publish this transaction as the account's lock waiter ('w') or holder ('h').
+
+    The tag is transaction-local, so commit or rollback clears it.
+    """
+    db.execute(
+        text(
+            "SELECT set_config('application_name', "
+            ":tag || floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint, true)"
+        ),
+        {"tag": f"{_LOCK_TAG}{user_id}:{role}:"},
+    )
+
+
+def _shared_wait_ms(db: Session, user_id: str, wait_seconds: int) -> int:
+    """What is left of this account's lock budget for a new waiter, in ms."""
+    db.execute(text("SELECT pg_stat_clear_snapshot()"))
+    rows = db.execute(
+        text(
+            "SELECT split_part(application_name, ':', 3) AS role, "
+            "split_part(application_name, ':', 4)::bigint AS since_ms, "
+            "floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms "
+            "FROM pg_stat_activity "
+            "WHERE application_name LIKE :prefix AND pid <> pg_backend_pid()"
+        ),
+        {"prefix": f"{_LOCK_TAG}{user_id}:%"},
+    ).all()
+    if not rows:
+        return wait_seconds * 1000
+    if sum(1 for row in rows if row.role == "w") >= MAX_LOCK_WAITERS:
+        return 0
+    started = min(row.since_ms for row in rows)
+    return started + wait_seconds * 1000 - rows[0].now_ms
 
 
 @dataclass
@@ -276,14 +414,35 @@ def _import_one(
     user_id: str,
     taxpayer_nif: str,
     invoice: EFaturaInvoice,
+    known: set[_KnownInvoice],
+    edits: _UserEdits,
 ) -> _Outcome:
-    source_key = _source_key(invoice)
-    existing = (
-        db.query(EfaturaLink)
-        .filter(EfaturaLink.user_id == user_id, EfaturaLink.source_key == source_key)
-        .one_or_none()
-    )
+    source_key, existing = _resolve_source_key(db, user_id, invoice)
+    if existing is not None:
+        # Documents first, then this link. Delete uses the same order.
+        _lock_documents_then_links(
+            db,
+            [existing.document_id] if existing.document_id else [],
+            [existing.id],
+        )
+        db.refresh(existing)
     payload = _payload(invoice)
+    if existing is not None and is_unplaced(existing):
+        held_warning = existing.warning
+        outcome = _place_invoice(
+            db,
+            user_id=user_id,
+            taxpayer_nif=taxpayer_nif,
+            invoice=invoice,
+            known=known,
+            edits=edits,
+            source_key=source_key,
+            payload=payload,
+            link=existing,
+        )
+        if outcome.outcome == "ambiguous_duplicate" and outcome.warning == held_warning:
+            return _Outcome("unchanged", source_key, outcome.outcome)
+        return outcome
     if existing is not None:
         warning = None
         if existing.fiscal_status != "cancelled" and invoice.fiscal_status == "cancelled":
@@ -292,56 +451,113 @@ def _import_one(
         existing.fiscal_status = invoice.fiscal_status
         existing.payload_json = payload
         existing.updated_at = datetime.utcnow()
+        _retire_printed_pair(db, existing.document_id, invoice.document_type)
+        restored = restore_orphaned_link(db, existing, invoice, audit_source="efatura")
+        if restored is not None:
+            document, created_new = restored
+            if created_new:
+                return _Outcome("created", source_key, "created", document.id)
+            return _Outcome("unchanged", source_key, existing.outcome, document.id, warning)
         return _Outcome("unchanged", source_key, existing.outcome, existing.document_id, warning)
+    return _place_invoice(
+        db,
+        user_id=user_id,
+        taxpayer_nif=taxpayer_nif,
+        invoice=invoice,
+        known=known,
+        edits=edits,
+        source_key=source_key,
+        payload=payload,
+        link=None,
+    )
+
+
+def is_unplaced(link: EfaturaLink) -> bool:
+    """A link whose invoice was not stored because several receipts could be it.
+
+    Every pull examines it again, so it holds until the user resolves the clash.
+    """
+    return link.outcome == "ambiguous_duplicate" and not link.document_id
+
+
+def _place_invoice(
+    db: Session,
+    *,
+    user_id: str,
+    taxpayer_nif: str,
+    invoice: EFaturaInvoice,
+    known: set[_KnownInvoice],
+    edits: _UserEdits,
+    source_key: str,
+    payload: str,
+    link: Optional[EfaturaLink],
+) -> _Outcome:
+    """Store, link or hold an invoice no placed link holds. ``link`` is an unplaced one to rewrite."""
+
+    def record(**fields) -> None:
+        if link is None:
+            _add_link(db, user_id=user_id, source_key=source_key, payload=payload, **fields)
+            return
+        for name, value in fields.items():
+            setattr(link, name, value)
+        link.payload_json = payload
+        link.updated_at = datetime.utcnow()
 
     role = _role(invoice, taxpayer_nif)
     skip = _skip_reason(invoice, role)
     if skip is not None:
-        _add_link(
-            db,
-            user_id=user_id,
-            source_key=source_key,
+        record(
             role=role,
             outcome=skip,
             document_id=None,
             fiscal_status=invoice.fiscal_status,
             warning=None,
-            payload=payload,
         )
         return _Outcome("skipped", source_key, skip)
 
-    matches = _match_documents(db, user_id, invoice)
+    matches = _match_documents(db, user_id, invoice, edits)
     if len(matches) > 1:
         ids = ", ".join(sorted(document.id for document in matches))
         warning = f"Several receipts match this e-Fatura document: {ids}"
-        _add_link(
-            db,
-            user_id=user_id,
-            source_key=source_key,
+        record(
             role=role,
             outcome="ambiguous_duplicate",
             document_id=None,
             fiscal_status=invoice.fiscal_status,
             warning=warning,
-            payload=payload,
         )
         return _Outcome("skipped", source_key, "ambiguous_duplicate", warning=warning)
+
+    if len(matches) == 1:
+        # A concurrent retype holds this row lock. Re-read the row after it
+        # commits, so an NC scan is not linked to an FT.
+        _lock_documents_then_links(db, [matches[0].id], [])
+        db.refresh(matches[0])
+        if not _type_compatible(matches[0], invoice):
+            matches = []
+
+    if len(matches) == 1 and not _matched_same_invoice(matches[0], invoice, edits):
+        # A loose match must not swallow a different invoice. Store it instead.
+        matches = []
+
+    review_warning = None
+    if len(matches) == 1:
+        _release_loose_links(db, matches[0], invoice, edits, known)
+        review_warning = _unsafe_link_warning(db, matches[0], invoice, known)
+        if review_warning is not None:
+            matches = []
 
     if len(matches) == 1:
         document = matches[0]
         hidden = document.deleted_at is not None
         warning = _HIDDEN_WARNING if hidden else _LINKED_WARNING
         outcome = "linked_hidden" if hidden else "linked_existing"
-        _add_link(
-            db,
-            user_id=user_id,
-            source_key=source_key,
+        record(
             role=role,
             outcome=outcome,
             document_id=document.id,
             fiscal_status=invoice.fiscal_status,
             warning=warning,
-            payload=payload,
         )
         log_event(
             db,
@@ -355,21 +571,158 @@ def _import_one(
                 "fields_copied": {"old": None, "new": False},
             },
         )
+        drop_accepted_series_mismatch(db, document, invoice.document_type, source="efatura")
         return _Outcome("linked", source_key, outcome, document.id, warning)
 
+    # A user-deleted AT row stays deleted, including when this invoice arrives
+    # under a new source key. This is the same identity check as _place_at_invoice.
+    identity = at_invoice_identity(
+        invoice.issuer_nif, _stored_type(invoice), invoice.invoice_number
+    )
+    deleted = _identity_row(db, user_id, identity, live=False)
+    if deleted is not None:
+        if link is not None:
+            record(
+                role=role,
+                outcome="created",
+                document_id=deleted.id,
+                fiscal_status=invoice.fiscal_status,
+                warning=None,
+            )
+        return _Outcome("unchanged", source_key, "unchanged")
+    # Only an edited row whose own invoice another row holds keeps this
+    # identity unmatched. Inserting would hit the unique index silently.
+    holder = _identity_row(db, user_id, identity, live=True)
+    if holder is not None:
+        warning = (
+            f"Not stored: receipt {holder.id} has this e-Fatura document's number after a "
+            "user edit, and another row holds the invoice it came from. Review both."
+        )
+        record(
+            role=role,
+            outcome="ambiguous_duplicate",
+            document_id=None,
+            fiscal_status=invoice.fiscal_status,
+            warning=warning,
+        )
+        return _Outcome("skipped", source_key, "ambiguous_duplicate", warning=warning)
+
+    if review_warning is None:
+        review_warning = _similar_scan_warning(db, user_id, invoice) or _edited_number_warning(
+            db, user_id, invoice, edits
+        )
     document = _new_purchase(db, user_id=user_id, source_key=source_key, invoice=invoice)
-    _add_link(
-        db,
-        user_id=user_id,
-        source_key=source_key,
+    record(
         role=role,
         outcome="created",
         document_id=document.id,
         fiscal_status=invoice.fiscal_status,
-        warning=None,
-        payload=payload,
+        warning=review_warning,
     )
-    return _Outcome("created", source_key, "created", document.id)
+    return _Outcome("created", source_key, "created", document.id, review_warning)
+
+
+def _prepare_identity_text(value: Optional[str]) -> str:
+    """º becomes °, NFKC, NBSP becomes a space, outer trim, inner whitespace runs become one space."""
+    text = unicodedata.normalize("NFKC", (value or "").replace("\u00ba", "\u00b0"))
+    text = text.replace("\u00a0", " ").replace("\u202f", " ").replace("\u2007", " ").replace("\u2009", " ")
+    text = text.strip()
+    text = re.sub(r"\s+", " ", text)
+    return text.casefold()
+
+
+def normalise_nif(value: Optional[str]) -> str:
+    """NIF identity. A leading PT is removed only when a digit or space follows it.
+
+    Every remaining space is removed. A NIF is digits, so ``123 456 002`` is
+    ``123456002``. Spaces in an invoice number are a different rule.
+    """
+    text = _prepare_identity_text(value)
+    if text.startswith("pt") and (len(text) == 2 or text[2] == " " or text[2].isdigit()):
+        text = text[2:].lstrip()
+    return text.replace(" ", "")
+
+
+def normalise_invoice_number(value: Optional[str]) -> str:
+    """Number identity, built from parse_document_number, the series check's parse.
+
+    'FTA/5' and 'FT A/5' are both FT, series A, sequence 5: 'ft A/5'. The
+    type code ignores case and the series does not, so 'FT a/5' is
+    'ft a/5', a different invoice. Inner spaces stay, collapsed to one, and
+    the spaces next to '/' go. Leading zeros come off only the sequence after
+    the last '/'. 'FT A1/005' and 'FT A1/5' match. 'FT A01/5' and 'FT A1/5'
+    do not. 'FT -A/5' keeps its '-'.
+    """
+    parsed = parse_document_number(value)
+    body = parsed.series if parsed.seq is None else f"{parsed.series}/{parsed.seq}"
+    if parsed.code is None:
+        return body
+    return f"{parsed.code.lower()} {body}".rstrip()
+
+
+def _scan_number(value: Optional[str]) -> str:
+    """A looser key a scan may link on: case folded, leading series marks dropped.
+
+    'ft a/5' and 'FT -A/5' share it with 'FT A/5'. It is only used when no
+    number matches exactly and no other known AT invoice shares the key.
+    """
+    parsed = parse_document_number(value)
+    series = re.sub(r"^[\W_]+", "", parsed.series)
+    body = series if parsed.seq is None else f"{series}/{parsed.seq}"
+    head = f"{parsed.code.lower()} " if parsed.code else ""
+    return f"{head}{body}".strip().casefold()
+
+
+def _glue_key(value: Optional[str]) -> str:
+    """The scan key with every space before the sequence removed.
+
+    Every way of reading a number that lost its spaces shares it:
+    'FRA2026/12', 'FRA 2026/12' and 'FR A2026/12' are all 'fra2026/12'.
+    """
+    return _scan_number(value).replace(" ", "")
+
+
+def _reads_two_ways(value: Optional[str]) -> bool:
+    """True when the code is glued to two or more characters.
+
+    'FRA2026/12' can be FR series A2026 or the vendor code FRA with series
+    2026. 'FTA/5' has one glued letter and only reads as FT series A.
+    """
+    return len(parse_document_number(value).glued_run) >= 2
+
+
+def _series_case_kept(value: Optional[str]) -> bool:
+    """True when the number shows its series' case was not folded away.
+
+    An upper case letter in the series shows it. So does a type code written
+    as AT writes it: 'FT a/5' kept its case. The type code ignores case, so a
+    capital in it is no evidence otherwise: 'Ft a/5' reads like 'ft a/5'.
+    """
+    parsed = parse_document_number(value)
+    if any(ch.isupper() for ch in parsed.series):
+        return True
+    if parsed.code is None:
+        return False
+    return "".join(ch for ch in fold_series_text(value) if ch.isalpha())[:2] == parsed.code
+
+
+def at_invoice_identity(
+    vendor_nif: Optional[str],
+    document_type: Optional[str],
+    invoice_number: Optional[str],
+) -> str:
+    """One key for an AT invoice, shared by a doc-key link and an ATCUD link.
+
+    NIF, type and number are normalised the same way import matching compares them.
+    """
+    kind = (document_type or "").strip().upper()
+    return f"{normalise_nif(vendor_nif)}|{kind}|{normalise_invoice_number(invoice_number)}"
+
+
+def _stored_type(invoice: EFaturaInvoice) -> str:
+    if invoice.document_type in _CONCRETE_AT_TYPES:
+        return invoice.document_type
+    return "unclassified"
 
 
 def _new_purchase(
@@ -378,12 +731,26 @@ def _new_purchase(
     user_id: str,
     source_key: str,
     invoice: EFaturaInvoice,
+    review_from: Optional[Document] = None,
 ) -> Document:
-    expense_category, irs_sector = categorize_document(invoice.issuer_name, invoice.issuer_nif)
+    status = "needs_review"
+    deductible_pct_override = None
+    # A confirmed scan keeps its category and deductible review. An unconfirmed
+    # scan does not: the AT row's category stays empty, matching migration 011.
+    if review_from is not None and review_from.status in ("ready", "accountant_review"):
+        status = review_from.status
+        expense_category = review_from.expense_category
+        irs_sector = review_from.irs_sector
+        deductible_pct_override = review_from.deductible_pct_override
+    elif review_from is not None:
+        expense_category = None
+        irs_sector = None
+    else:
+        expense_category, irs_sector = categorize_document(invoice.issuer_name, invoice.issuer_nif)
     document = Document(
         id=str(uuid.uuid4()),
         user_id=user_id,
-        status="needs_review",
+        status=status,
         storage_key=f"efatura/{user_id}/{source_key}",
         original_filename=_safe_filename(invoice.invoice_number),
         mime_type="application/vnd.invoflow.efatura+json",
@@ -391,6 +758,11 @@ def _new_purchase(
         vendor_nif=invoice.issuer_nif,
         vendor_name=invoice.issuer_name,
         invoice_number=invoice.invoice_number,
+        document_type=_stored_type(invoice),
+        at_document_type=invoice.document_type,
+        at_invoice_identity=at_invoice_identity(
+            invoice.issuer_nif, _stored_type(invoice), invoice.invoice_number
+        ),
         document_date=invoice.issue_date,
         net_amount=_non_negative(invoice.net_total),
         gross_amount=_non_negative(invoice.gross_total),
@@ -398,7 +770,7 @@ def _new_purchase(
         vat_rate=_single_vat_rate(invoice),
         ocr_confidence=None,
         ocr_raw_response='{"source":"efatura"}',
-        deductible_pct_override=None,
+        deductible_pct_override=deductible_pct_override,
         expense_category=expense_category,
         irs_sector=irs_sector,
     )
@@ -451,11 +823,254 @@ def _add_link(
     return link
 
 
+def _retire_printed_pair(db: Session, document_id: Optional[str], arriving_type: Optional[str]) -> None:
+    """A refreshed e-Fatura snapshot is still an AT pair, so the printed flag ends."""
+    if not document_id:
+        return
+    document = db.get(Document, document_id)
+    if document is None:
+        return
+    drop_accepted_series_mismatch(db, document, arriving_type, source="efatura")
+
+
+_LINKED_SCAN_OUTCOMES = frozenset({"linked_existing", "linked_hidden"})
+
+
+def _is_scan(document: Document) -> bool:
+    """A photo or PDF, not the AT row this importer stores."""
+    if (document.mime_type or "").startswith("application/vnd.invoflow.efatura"):
+        return False
+    raw = document.ocr_raw_response or ""
+    return '"source":"efatura"' not in raw and '"source": "efatura"' not in raw
+
+
+def _visible_link_target(db: Session, link: EfaturaLink) -> Optional[Document]:
+    if not link.document_id:
+        return None
+    document = db.get(Document, link.document_id)
+    if document is None or document.deleted_at is not None:
+        return None
+    return document
+
+
+def _identity_row(
+    db: Session,
+    user_id: str,
+    identity: str,
+    *,
+    live: bool,
+) -> Optional[Document]:
+    query = db.query(Document).filter(
+        Document.user_id == user_id,
+        Document.at_invoice_identity == identity,
+    )
+    if live:
+        query = query.filter(Document.deleted_at.is_(None))
+    else:
+        query = query.filter(Document.deleted_at.isnot(None))
+    return query.order_by(Document.created_at.asc()).with_for_update().first()
+
+
+def _place_at_invoice(
+    db: Session,
+    link: EfaturaLink,
+    invoice: EFaturaInvoice,
+    scan: Optional[Document],
+) -> tuple[Document, bool]:
+    """Return the one AT row for this invoice, creating it only when none exists.
+
+    A deleted AT row stays deleted. A second link for the same nif, type and
+    number attaches to the row the first link already has. ``created`` is true
+    only when this call inserted that row.
+    """
+    identity = at_invoice_identity(invoice.issuer_nif, _stored_type(invoice), invoice.invoice_number)
+    live = _identity_row(db, link.user_id, identity, live=True)
+    if live is not None:
+        return live, False
+    deleted = _identity_row(db, link.user_id, identity, live=False)
+    if deleted is not None:
+        return deleted, False
+    try:
+        with db.begin_nested():
+            document = _new_purchase(
+                db,
+                user_id=link.user_id,
+                source_key=link.source_key,
+                invoice=invoice,
+                review_from=scan,
+            )
+    except IntegrityError:
+        db.expire_all()
+        live = _identity_row(db, link.user_id, identity, live=True)
+        if live is not None:
+            return live, False
+        deleted = _identity_row(db, link.user_id, identity, live=False)
+        if deleted is not None:
+            return deleted, False
+        raise
+    return document, True
+
+
+def _log_unlink(
+    db: Session,
+    scan: Document,
+    at_row: Document,
+    source_key: str,
+    audit_source: str,
+) -> None:
+    log_event(
+        db,
+        entity_type="document",
+        entity_id=scan.id,
+        user_id=scan.user_id,
+        action="efatura_unlink",
+        source=audit_source,
+        changes={
+            "efatura_document_id": {"old": scan.id, "new": at_row.id},
+            "source_key": {"old": None, "new": source_key},
+            "invoice_number": {"old": scan.invoice_number, "new": at_row.invoice_number},
+        },
+    )
+
+
+def restore_orphaned_link(
+    db: Session,
+    link: EfaturaLink,
+    invoice: EFaturaInvoice,
+    *,
+    audit_source: str,
+    write_audit: bool = True,
+) -> Optional[tuple[Document, bool]]:
+    """Move one link off a deleted scan onto the single AT row for that invoice.
+
+    A live target is left alone. A deleted e-Fatura document stays deleted:
+    only a deleted scan is restored. Returns ``(row, created_new)``.
+    """
+    if _visible_link_target(db, link) is not None:
+        return None
+    if link.outcome not in _LINKED_SCAN_OUTCOMES and link.outcome != "created":
+        return None
+    previous = db.get(Document, link.document_id) if link.document_id else None
+    if previous is None or previous.deleted_at is None or not _is_scan(previous):
+        return None
+    role: PartyRole = link.role if link.role in ("acquirer", "issuer", "not_party") else "acquirer"
+    reason = _skip_reason(invoice, role)
+    if reason == "cancelled":
+        logger.warning("e-Fatura link %s skipped; invoice is cancelled", link.id)
+        return None
+    if reason is not None:
+        return None
+    document, created_new = _place_at_invoice(db, link, invoice, previous)
+    link.document_id = document.id
+    link.outcome = "created"
+    link.warning = None
+    link.updated_at = datetime.utcnow()
+    if created_new and write_audit:
+        _log_unlink(db, previous, document, link.source_key, audit_source)
+    return document, created_new
+
+
+def detach_deleted_scan(db: Session, document: Document) -> None:
+    """Deleting a linked scan must not drop the AT invoice from the totals.
+
+    Every link on the scan is moved. Links for the same invoice share one AT
+    row, and the scan gets one ``efatura_unlink`` entry.
+    """
+    if document.deleted_at is None or not _is_scan(document):
+        return
+    _align_edited_at_rows(db, document.user_id, _user_edits(db, document.user_id))
+    links = (
+        db.query(EfaturaLink)
+        .filter(
+            EfaturaLink.user_id == document.user_id,
+            EfaturaLink.document_id == document.id,
+        )
+        .order_by(EfaturaLink.id)
+        .with_for_update()
+        .all()
+    )
+    moved_to: Optional[Document] = None
+    source_key = ""
+    for link in links:
+        try:
+            invoice = _parse_invoice(json.loads(link.payload_json))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.warning(
+                "e-Fatura link %s skipped; payload is not readable",
+                link.id,
+            )
+            continue
+        restored = restore_orphaned_link(
+            db, link, invoice, audit_source="user", write_audit=False
+        )
+        if restored is None:
+            continue
+        row, _created_new = restored
+        if moved_to is None:
+            moved_to = row
+            source_key = link.source_key
+    if moved_to is not None:
+        _log_unlink(db, document, moved_to, source_key, "user")
+
+
+_sqlstate = sqlstate
+
+
+def is_hold_timeout(exc: BaseException) -> bool:
+    """True when the server ended an account-lock holder: statement or idle timeout."""
+    return is_interrupted(exc)
+
+
+def is_pg_deadlock(exc: BaseException) -> bool:
+    """True for Postgres deadlock (40P01) and serialization failure (40001)."""
+    orig = getattr(exc, "orig", None)
+    if _sqlstate(exc) in {"40P01", "40001"}:
+        return True
+    return type(orig).__name__ in {"DeadlockDetected", "SerializationFailure"}
+
+
+def _lock_documents_then_links(db: Session, document_ids, link_ids) -> None:
+    """Canonical lock order: document ids ascending, then link ids ascending."""
+    for document_id in sorted({document_id for document_id in document_ids if document_id}):
+        db.query(Document).filter(Document.id == document_id).with_for_update().one()
+    for link_id in sorted({link_id for link_id in link_ids if link_id}):
+        db.query(EfaturaLink).filter(EfaturaLink.id == link_id).with_for_update().one()
+
+
 def _source_key(invoice: EFaturaInvoice) -> str:
     if invoice.atcud:
         return f"atcud:{invoice.atcud}"
     number = invoice.invoice_number.strip().lower()
     return f"doc:{invoice.issuer_nif}:{invoice.document_type}:{number}"
+
+
+def _link_by_key(db: Session, user_id: str, source_key: str) -> Optional[EfaturaLink]:
+    return (
+        db.query(EfaturaLink)
+        .filter(EfaturaLink.user_id == user_id, EfaturaLink.source_key == source_key)
+        .one_or_none()
+    )
+
+
+def _resolve_source_key(
+    db: Session, user_id: str, invoice: EFaturaInvoice
+) -> tuple[str, Optional[EfaturaLink]]:
+    """The link key for this invoice and the link that already holds it.
+
+    A doc key lowercases the number, so 'FT A/5' and 'FT a/5' share one. When
+    that key holds a different invoice, this one keeps its number's case.
+    """
+    source_key = _source_key(invoice)
+    existing = _link_by_key(db, user_id, source_key)
+    if invoice.atcud or existing is None:
+        return source_key, existing
+    payload = _payload_number(existing)
+    if payload is None or normalise_invoice_number(payload[1]) == normalise_invoice_number(
+        invoice.invoice_number
+    ):
+        return source_key, existing
+    exact_key = f"doc:{invoice.issuer_nif}:{invoice.document_type}:{invoice.invoice_number.strip()}"
+    return exact_key, _link_by_key(db, user_id, exact_key)
 
 
 def _role(invoice: EFaturaInvoice, taxpayer_nif: str) -> PartyRole:
@@ -509,33 +1124,700 @@ def _skip_reason(invoice: EFaturaInvoice, role: PartyRole) -> Optional[str]:
         return "negative_iva"
     if _amounts_missing(invoice):
         return "incomplete"
-    if invoice.document_type not in _STORABLE_TYPES or invoice.fiscal_status not in _STORABLE_FISCAL:
+    storable = invoice.document_type in _STORABLE_TYPES or invoice.document_type in _REVIEW_TYPES
+    if not storable or invoice.fiscal_status not in _STORABLE_FISCAL:
         return "not_storable"
     return None
 
 
-def _match_documents(db: Session, user_id: str, invoice: EFaturaInvoice) -> list[Document]:
-    documents = db.query(Document).filter(Document.user_id == user_id).all()
+_INVOICE_FAMILY = frozenset({"FT", "FS", "FR"})
+
+
+def _type_compatible(document: Document, invoice: EFaturaInvoice) -> bool:
+    """An imported FT must not link to an NC or ND row.
+
+    Unclassified rows still match. FT, FS and FR match each other. NC matches
+    NC and ND matches ND.
+    """
+    stored = (document.document_type or "unclassified").strip().upper()
+    incoming = (invoice.document_type or "").strip().upper()
+    if stored in ("", "UNCLASSIFIED"):
+        return True
+    if stored in _INVOICE_FAMILY and incoming in _INVOICE_FAMILY:
+        return True
+    return stored == incoming
+
+
+def _matched_same_invoice(document: Document, invoice: EFaturaInvoice, edits: _UserEdits) -> bool:
+    """A numbered row links only when it is this invoice.
+
+    An unnumbered scan matched by date and amount stays a link. ATCUD is the
+    same invoice even when the printed number differs. A scan may also match
+    on the looser scan key. A different number is stored on its own row
+    instead of being reported as a link and dropped. An AT row is compared on
+    AT's number, not on a user's edit of it.
+    """
+    if invoice.atcud and _qr_atcud(document) == invoice.atcud:
+        return True
+    printed = _at_value(document, edits, "invoice_number")
+    if not (printed or "").strip():
+        return True
+    if normalise_nif(_at_value(document, edits, "vendor_nif")) != normalise_nif(invoice.issuer_nif):
+        return False
+    if normalise_invoice_number(printed) == normalise_invoice_number(invoice.invoice_number):
+        return True
+    return _is_scan(document) and _scan_number(printed) == _scan_number(invoice.invoice_number)
+
+
+_KEY_FIELDS = ("vendor_nif", "document_type", "invoice_number")
+_AMOUNT_FIELDS = ("net_amount", "vat_amount", "gross_amount")
+# Fields a pull matches on, through _match_documents and _UserEdits.
+MATCHED_FIELDS = frozenset({*_KEY_FIELDS, *_AMOUNT_FIELDS, "document_date"})
+
+
+@dataclass(frozen=True)
+class _UserEdits:
+    """What users changed on this account's documents, read from the update audit entries.
+
+    ``first_values`` maps a document id to each identity field's value before
+    its first user edit. On an AT row that is AT's value: the row's figures
+    belong to the invoice those values name. ``amount_edits`` maps a document
+    id to the times a user changed its net, VAT or gross amount.
+    """
+
+    first_values: dict[str, dict[str, Optional[str]]]
+    amount_edits: dict[str, tuple[datetime, ...]]
+
+    def amounts_edited_since(self, document_id: str, since: Optional[datetime]) -> bool:
+        return any(since is None or at >= since for at in self.amount_edits.get(document_id, ()))
+
+
+def _user_edits(db: Session, user_id: str) -> _UserEdits:
+    first_values: dict[str, dict[str, Optional[str]]] = {}
+    amount_edits: dict[str, list[datetime]] = {}
+    for audit in (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.user_id == user_id,
+            AuditLog.entity_type == "document",
+            AuditLog.action == "update",
+            AuditLog.source == "user",
+        )
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    ):
+        try:
+            changes = json.loads(audit.changes_json or "")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(changes, dict):
+            continue
+        for field in _KEY_FIELDS:
+            change = changes.get(field)
+            if isinstance(change, dict):
+                first_values.setdefault(audit.entity_id, {}).setdefault(field, change.get("old"))
+        if any(field in changes for field in _AMOUNT_FIELDS):
+            amount_edits.setdefault(audit.entity_id, []).append(audit.created_at)
+    return _UserEdits(
+        first_values=first_values,
+        amount_edits={key: tuple(times) for key, times in amount_edits.items()},
+    )
+
+
+def _at_value(document: Document, edits: _UserEdits, field: str) -> Optional[str]:
+    """The field as AT gave it on an AT row, and as stored on a scan.
+
+    A user may correct a scan's OCR, so a scan is matched on what the user typed.
+    An AT row's figures stay AT's whatever its number says, so it is matched on
+    AT's value.
+    """
+    first = {} if _is_scan(document) else edits.first_values.get(document.id, {})
+    if field in first:
+        return first[field]
+    return getattr(document, field)
+
+
+def _held_identity(document: Document, edits: _UserEdits) -> str:
+    """The identity of the AT invoice whose figures this AT row holds."""
+    return at_invoice_identity(
+        _at_value(document, edits, "vendor_nif"),
+        _at_value(document, edits, "document_type"),
+        _at_value(document, edits, "invoice_number"),
+    )
+
+
+def _align_edited_at_rows(db: Session, user_id: str, edits: _UserEdits) -> None:
+    """Point each user-edited AT row's identity back at the invoice it holds.
+
+    PATCH stores the identity of the edited number, which can take the slot of
+    another AT invoice. The row's number and amounts stay as the user saved them.
+    An identity another live row holds is left alone and logged. Rows that
+    swap identities are written through NULL, so the unique index never sees
+    two live rows with one identity. Then an invoice that main's lowercased
+    doc key wrote over this row's link is split off to its own row. A second
+    run writes nothing.
+    """
+    if not edits.first_values:
+        return
+    rows = [
+        row
+        for row in db.query(Document)
+        .filter(Document.user_id == user_id, Document.id.in_(list(edits.first_values)))
+        .order_by(Document.id)
+        .all()
+        if not _is_scan(row)
+    ]
+    wanted = {
+        row.id: _held_identity(row, edits)
+        for row in rows
+        if row.at_invoice_identity != _held_identity(row, edits)
+    }
+    if wanted:
+        _rekey(db, user_id, {row.id: row for row in rows}, wanted)
+    for row in rows:
+        if row.deleted_at is None and row.at_invoice_identity == _held_identity(row, edits):
+            _split_overwritten_links(db, row, edits)
+    db.flush()
+
+
+def _rekey(db: Session, user_id: str, rows: dict[str, Document], wanted: dict[str, str]) -> None:
+    holders: dict[str, str] = {
+        document_id: identity
+        for document_id, identity in db.query(Document.id, Document.at_invoice_identity).filter(
+            Document.user_id == user_id,
+            Document.deleted_at.is_(None),
+            Document.at_invoice_identity.isnot(None),
+        )
+    }
+    live = {document_id for document_id, row in rows.items() if row.deleted_at is None}
+    while True:
+        final = {**holders, **{key: value for key, value in wanted.items() if key in live}}
+        owners: dict[str, list[str]] = {}
+        for document_id, identity in final.items():
+            owners.setdefault(identity, []).append(document_id)
+        blocked = {
+            document_id
+            for ids in owners.values()
+            if len(ids) > 1
+            for document_id in ids
+            if document_id in wanted
+        }
+        if not blocked:
+            break
+        for document_id in sorted(blocked):
+            logger.warning(
+                "e-Fatura row %s keeps identity %s; another row holds %s",
+                document_id,
+                rows[document_id].at_invoice_identity,
+                wanted[document_id],
+            )
+            del wanted[document_id]
+    if not wanted:
+        return
+    _lock_documents_then_links(db, list(wanted), [])
+    for document_id in wanted:
+        rows[document_id].at_invoice_identity = None
+    db.flush()
+    for document_id, identity in wanted.items():
+        rows[document_id].at_invoice_identity = identity
+    db.flush()
+
+
+def _split_overwritten_links(db: Session, row: Document, edits: _UserEdits) -> None:
+    """Move off an invoice whose payload main wrote over this row's doc-key link.
+
+    Main's doc key lowercased the number, so 'FT a/5' could overwrite the link
+    of the 'FT A/5' row. Migration 014 split these off unedited rows. On an
+    edited row the audit's first number tells the two apart. A link that
+    was matched on the edited number, not the row's AT number, moves too.
+    """
+    held_number = (_at_value(row, edits, "invoice_number") or "").strip().lower()
+    held_key = (
+        normalise_nif(_at_value(row, edits, "vendor_nif")),
+        normalise_invoice_number(_at_value(row, edits, "invoice_number")),
+    )
+    links = (
+        db.query(EfaturaLink)
+        .filter(EfaturaLink.document_id == row.id)
+        .order_by(EfaturaLink.id)
+        .with_for_update()
+        .all()
+    )
+    for link in links:
+        try:
+            other = _parse_invoice(json.loads(link.payload_json))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        overwritten = (link.source_key or "").startswith("doc:") and (
+            other.invoice_number.strip().lower() == held_number
+        )
+        # An AT row is linked only on its own AT number. A link on another
+        # number was matched on the user's edit, by main's relink or by a
+        # PATCH that landed mid-pull before the account lock.
+        matched_on_edit = link.outcome in _LINKED_SCAN_OUTCOMES and (
+            normalise_nif(other.issuer_nif),
+            normalise_invoice_number(other.invoice_number),
+        ) != held_key
+        if not (overwritten or matched_on_edit):
+            continue
+        if at_invoice_identity(other.issuer_nif, _stored_type(other), other.invoice_number) == row.at_invoice_identity:
+            continue
+        target, _created = _place_at_invoice(db, link, other, None)
+        link.document_id = target.id
+        link.outcome = "created"
+        link.warning = (
+            f"Split off receipt {row.id}: a user edited its number, and its figures "
+            "are another e-Fatura document's. Review both."
+        )
+        link.updated_at = datetime.utcnow()
+        _log_unlink(db, row, target, link.source_key, "efatura")
+
+
+def _edited_number_warning(
+    db: Session, user_id: str, invoice: EFaturaInvoice, edits: _UserEdits
+) -> Optional[str]:
+    """A live AT row a user renumbered to this invoice's number, or None.
+
+    Its figures are another invoice's, so this invoice is not linked to it.
+    """
+    nif = normalise_nif(invoice.issuer_nif)
+    number = normalise_invoice_number(invoice.invoice_number)
+    for document in (
+        db.query(Document)
+        .filter(
+            Document.user_id == user_id,
+            Document.deleted_at.is_(None),
+            Document.id.in_(list(edits.first_values)),
+        )
+        .order_by(Document.created_at.asc(), Document.id.asc())
+    ):
+        if _is_scan(document):
+            continue
+        shown = (normalise_nif(document.vendor_nif), normalise_invoice_number(document.invoice_number))
+        held = (
+            normalise_nif(_at_value(document, edits, "vendor_nif")),
+            normalise_invoice_number(_at_value(document, edits, "invoice_number")),
+        )
+        if shown == (nif, number) and held != shown:
+            return (
+                f"Receipt {document.id} shows this e-Fatura document's number after a user "
+                "edit, but its figures are another document's. Review both."
+            )
+    return None
+
+
+@dataclass(frozen=True)
+class _KnownInvoice:
+    nif: str
+    number: str
+    glue: str
+
+
+def _known_invoice(nif: Optional[str], number: Optional[str]) -> Optional[_KnownInvoice]:
+    if not (number or "").strip():
+        return None
+    return _KnownInvoice(normalise_nif(nif), normalise_invoice_number(number), _glue_key(number))
+
+
+def _known_at_invoices(
+    db: Session, user_id: str, invoices: Sequence[EFaturaInvoice], edits: _UserEdits
+) -> set[_KnownInvoice]:
+    """Every AT invoice this account has seen: this pull, AT rows and link payloads."""
+    known: set[_KnownInvoice] = set()
+    for invoice in invoices:
+        entry = _known_invoice(invoice.issuer_nif, invoice.invoice_number)
+        if entry:
+            known.add(entry)
+    for document in db.query(Document).filter(Document.user_id == user_id).all():
+        if _is_scan(document):
+            continue
+        entry = _known_invoice(
+            _at_value(document, edits, "vendor_nif"), _at_value(document, edits, "invoice_number")
+        )
+        if entry:
+            known.add(entry)
+    for link in db.query(EfaturaLink).filter(EfaturaLink.user_id == user_id).all():
+        payload = _payload_number(link)
+        if payload is not None:
+            entry = _known_invoice(*payload)
+            if entry:
+                known.add(entry)
+    return known
+
+
+def _payload_number(link: EfaturaLink) -> Optional[tuple[Optional[str], Optional[str]]]:
+    try:
+        payload = json.loads(link.payload_json or "")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    nif, number = payload.get("issuer_nif"), payload.get("invoice_number")
+    if not isinstance(nif, str) or not isinstance(number, str):
+        return None
+    return nif, number
+
+
+def _unsafe_link_warning(
+    db: Session,
+    document: Document,
+    invoice: EFaturaInvoice,
+    known: set[_KnownInvoice],
+) -> Optional[str]:
+    """Why this scan must not be linked to this invoice, or None.
+
+    A scan already linked to a different AT invoice is not linked to a second
+    one. A scan whose number matched only on the looser key, does not show
+    its series' case, or has its code glued to two or more characters is not
+    linked when another AT invoice from the same supplier reads the same with
+    its spaces and case dropped. The invoice is then stored on its own row
+    for review.
+    """
+    if not _is_scan(document):
+        return None
+    if invoice.atcud and _qr_atcud(document) == invoice.atcud:
+        return None
+    identity = at_invoice_identity(invoice.issuer_nif, _stored_type(invoice), invoice.invoice_number)
+    nif = normalise_nif(invoice.issuer_nif)
+    number = normalise_invoice_number(invoice.invoice_number)
+    for link in db.query(EfaturaLink).filter(EfaturaLink.document_id == document.id).all():
+        try:
+            linked = _parse_invoice(json.loads(link.payload_json))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        if at_invoice_identity(linked.issuer_nif, _stored_type(linked), linked.invoice_number) != identity:
+            return (
+                f"Not linked to receipt {document.id}: it is already linked to another "
+                "e-Fatura document. Review both."
+            )
+    printed = document.invoice_number or ""
+    if not printed.strip():
+        return None
+    exact = normalise_invoice_number(printed) == number and _series_case_kept(printed)
+    if exact and not _reads_two_ways(printed):
+        return None
+    glue = _glue_key(printed)
+    for other in known:
+        if other.nif == nif and other.number != number and other.glue == glue:
+            return (
+                f"Not linked to receipt {document.id}: its number could also be another "
+                "e-Fatura document from this supplier. Review both."
+            )
+    return None
+
+
+def _release_loose_links(
+    db: Session,
+    document: Document,
+    invoice: EFaturaInvoice,
+    edits: _UserEdits,
+    known: set[_KnownInvoice],
+) -> None:
+    """Move invoices that match this receipt only on the looser key off it.
+
+    The receipt's number is this invoice's exactly. Each moved invoice goes to
+    its AT row, else to the one scan of its own number that can take it, else
+    to a new AT row in review with a warning naming the receipt. A link stays
+    when a user edited the receipt's amounts after it was made and the amounts
+    are not this invoice's: they may be the linked invoice's. The receipt is
+    then not linked to this invoice either, and the invoice is held.
+    """
+    printed = _at_value(document, edits, "invoice_number") or ""
+    nif = normalise_nif(_at_value(document, edits, "vendor_nif"))
+    number = normalise_invoice_number(printed)
+    if _is_scan(document) and not _series_case_kept(printed):
+        return
+    if nif != normalise_nif(invoice.issuer_nif) or number != normalise_invoice_number(
+        invoice.invoice_number
+    ):
+        return
+    links = (
+        db.query(EfaturaLink)
+        .filter(EfaturaLink.document_id == document.id)
+        .order_by(EfaturaLink.id)
+        .with_for_update()
+        .all()
+    )
+    for link in links:
+        try:
+            other = _parse_invoice(json.loads(link.payload_json))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        if normalise_nif(other.issuer_nif) != nif:
+            continue
+        if normalise_invoice_number(other.invoice_number) == number:
+            continue
+        if _scan_number(other.invoice_number) != _scan_number(printed):
+            continue
+        if other.atcud and _qr_atcud(document) == other.atcud:
+            continue
+        if _amounts_pin_link(document, link, invoice, edits):
+            continue
+        identity = at_invoice_identity(other.issuer_nif, _stored_type(other), other.invoice_number)
+        if _identity_row(db, document.user_id, identity, live=True) is None:
+            scan = _exact_scan(db, document, other, known)
+            if scan is not None:
+                _move_link_to_scan(db, link, other, document, scan)
+                continue
+        row, _created = _place_at_invoice(db, link, other, None)
+        link.document_id = row.id
+        link.outcome = "created"
+        link.warning = (
+            f"Moved off receipt {document.id}: the receipt's number is another "
+            "e-Fatura document. Review both."
+        )
+        link.updated_at = datetime.utcnow()
+        _log_unlink(db, document, row, link.source_key, "efatura")
+    db.flush()
+
+
+def _amounts_pin_link(
+    document: Document, link: EfaturaLink, invoice: EFaturaInvoice, edits: _UserEdits
+) -> bool:
+    if not edits.amounts_edited_since(document.id, link.created_at):
+        return False
+    vat = document.vat_amount
+    return vat is None or Decimal(vat).quantize(_CENT) != _iva_amount(invoice)
+
+
+def _exact_scan(
+    db: Session, left: Document, invoice: EFaturaInvoice, known: set[_KnownInvoice]
+) -> Optional[Document]:
+    """The one live scan, other than ``left``, that this invoice may link to by its exact number."""
+    nif = normalise_nif(invoice.issuer_nif)
+    number = normalise_invoice_number(invoice.invoice_number)
+    candidates = [
+        document
+        for document in db.query(Document)
+        .filter(
+            Document.user_id == left.user_id,
+            Document.deleted_at.is_(None),
+            Document.id != left.id,
+        )
+        .order_by(Document.created_at.asc(), Document.id.asc())
+        if _is_scan(document)
+        and (document.invoice_number or "").strip()
+        and normalise_nif(document.vendor_nif) == nif
+        and normalise_invoice_number(document.invoice_number) == number
+        and _series_case_kept(document.invoice_number)
+        and _type_compatible(document, invoice)
+    ]
+    if len(candidates) != 1:
+        return None
+    if _unsafe_link_warning(db, candidates[0], invoice, known) is not None:
+        return None
+    return candidates[0]
+
+
+def _move_link_to_scan(
+    db: Session, link: EfaturaLink, invoice: EFaturaInvoice, left: Document, scan: Document
+) -> None:
+    _lock_documents_then_links(db, [scan.id], [])
+    link.document_id = scan.id
+    link.outcome = "linked_existing"
+    link.warning = _LINKED_WARNING
+    link.updated_at = datetime.utcnow()
+    _log_unlink(db, left, scan, link.source_key, "efatura")
+    log_event(
+        db,
+        entity_type="document",
+        entity_id=scan.id,
+        user_id=scan.user_id,
+        action="efatura_duplicate",
+        source="efatura",
+        changes={
+            "source_key": {"old": None, "new": link.source_key},
+            "fields_copied": {"old": None, "new": False},
+        },
+    )
+    drop_accepted_series_mismatch(db, scan, invoice.document_type, source="efatura")
+
+
+_DOCUMENT_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")
+
+
+@dataclass(frozen=True)
+class UnplacedInvoice:
+    """An AT invoice a pull did not store because of a receipt it names."""
+
+    invoice_number: Optional[str]
+    several: bool
+
+
+def unplaced_invoices(db: Session, user_id: str) -> dict[str, list[UnplacedInvoice]]:
+    """Each document an unplaced link names, with the AT invoices it holds back."""
+    named: dict[str, list[UnplacedInvoice]] = {}
+    for link in (
+        db.query(EfaturaLink)
+        .filter(
+            EfaturaLink.user_id == user_id,
+            EfaturaLink.outcome == "ambiguous_duplicate",
+            EfaturaLink.document_id.is_(None),
+        )
+        .order_by(EfaturaLink.created_at.asc(), EfaturaLink.id.asc())
+    ):
+        payload = _payload_number(link)
+        entry = UnplacedInvoice(
+            invoice_number=payload[1] if payload else None,
+            several=(link.warning or "").startswith("Several receipts match"),
+        )
+        for document_id in dict.fromkeys(_DOCUMENT_ID.findall(link.warning or "")):
+            named.setdefault(document_id, []).append(entry)
+    return named
+
+
+is_scan = _is_scan
+
+
+def renumbered_at_rows(db: Session, user_id: str) -> dict[str, str]:
+    """AT's number for each AT row whose number a user changed, by document id."""
+    edits = _user_edits(db, user_id)
+    numbers = {
+        document_id: first["invoice_number"]
+        for document_id, first in edits.first_values.items()
+        if first.get("invoice_number")
+    }
+    if not numbers:
+        return {}
+    return {
+        row.id: numbers[row.id]
+        for row in db.query(Document).filter(Document.id.in_(list(numbers)))
+        if not _is_scan(row)
+        and normalise_invoice_number(row.invoice_number) != normalise_invoice_number(numbers[row.id])
+    }
+
+
+@dataclass(frozen=True)
+class IdentityConflict:
+    """Two live rows that hold one AT invoice, one of them an AT row a user renumbered."""
+
+    other_id: str
+    other_number: Optional[str]
+    held_number: Optional[str]
+    edited: bool
+
+
+def identity_conflicts(db: Session, user_id: str) -> dict[str, IdentityConflict]:
+    """Rows where an edited AT row could not get its invoice's identity back.
+
+    The other live row has that identity, so both may count the same invoice.
+    Neither row is changed: the user decides which one is the duplicate.
+    """
+    edits = _user_edits(db, user_id)
+    if not edits.first_values:
+        return {}
+    conflicts: dict[str, IdentityConflict] = {}
+    for row in (
+        db.query(Document)
+        .filter(
+            Document.user_id == user_id,
+            Document.deleted_at.is_(None),
+            Document.id.in_(list(edits.first_values)),
+        )
+        .order_by(Document.created_at.asc(), Document.id.asc())
+    ):
+        if _is_scan(row):
+            continue
+        held = _held_identity(row, edits)
+        if held == row.at_invoice_identity:
+            continue
+        other = (
+            db.query(Document)
+            .filter(
+                Document.user_id == user_id,
+                Document.deleted_at.is_(None),
+                Document.at_invoice_identity == held,
+                Document.id != row.id,
+            )
+            .order_by(Document.created_at.asc(), Document.id.asc())
+            .first()
+        )
+        if other is None:
+            continue
+        held_number = _at_value(row, edits, "invoice_number")
+        conflicts[row.id] = IdentityConflict(other.id, other.invoice_number, held_number, True)
+        conflicts.setdefault(other.id, IdentityConflict(row.id, row.invoice_number, held_number, False))
+    return conflicts
+
+
+_REVIEW_RECEIPT = re.compile(r"\b[Rr]eceipt (?P<id>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b.*Review both\.$")
+
+
+def review_receipt_id(warning: Optional[str]) -> Optional[str]:
+    """The receipt a review warning names, or None for any other warning."""
+    match = _REVIEW_RECEIPT.search(warning or "")
+    return match.group("id") if match else None
+
+
+def _similar_scan_warning(db: Session, user_id: str, invoice: EFaturaInvoice) -> Optional[str]:
+    """A live scan whose glued number could also be this invoice, or None.
+
+    Catches a scan that an earlier pull linked to the supplier's other
+    invoice: 'FRA2026/12' linked to 'FR A2026/12' before 'FRA 2026/12' arrived.
+    """
+    nif = normalise_nif(invoice.issuer_nif)
+    number = normalise_invoice_number(invoice.invoice_number)
+    glue = _glue_key(invoice.invoice_number)
+    for document in (
+        db.query(Document)
+        .filter(Document.user_id == user_id, Document.deleted_at.is_(None))
+        .order_by(Document.created_at.asc(), Document.id.asc())
+        .all()
+    ):
+        printed = document.invoice_number or ""
+        if not _is_scan(document) or not printed.strip():
+            continue
+        if normalise_nif(document.vendor_nif) != nif or not _reads_two_ways(printed):
+            continue
+        if _glue_key(printed) == glue and normalise_invoice_number(printed) != number:
+            return (
+                f"Receipt {document.id} has a number that could also be this e-Fatura "
+                "document. Review both."
+            )
+    return None
+
+
+def _match_documents(
+    db: Session, user_id: str, invoice: EFaturaInvoice, edits: _UserEdits
+) -> list[Document]:
+    documents = [
+        document
+        for document in db.query(Document)
+        .filter(Document.user_id == user_id, Document.deleted_at.is_(None))
+        .all()
+        if _type_compatible(document, invoice)
+    ]
     if invoice.atcud:
         by_atcud = [document for document in documents if _qr_atcud(document) == invoice.atcud]
         if by_atcud:
             return by_atcud
 
-    number = invoice.invoice_number.strip().lower()
+    number = normalise_invoice_number(invoice.invoice_number)
+    incoming_nif = normalise_nif(invoice.issuer_nif)
     if number:
         by_number = [
             document
             for document in documents
-            if document.vendor_nif == invoice.issuer_nif
-            and document.invoice_number
-            and document.invoice_number.strip().lower() == number
+            if normalise_nif(_at_value(document, edits, "vendor_nif")) == incoming_nif
+            and _at_value(document, edits, "invoice_number")
+            and normalise_invoice_number(_at_value(document, edits, "invoice_number")) == number
         ]
         if by_number:
             return by_number
+        loose = _scan_number(invoice.invoice_number)
+        by_scan_number = [
+            document
+            for document in documents
+            if _is_scan(document)
+            and normalise_nif(document.vendor_nif) == incoming_nif
+            and document.invoice_number
+            and _scan_number(document.invoice_number) == loose
+        ]
+        if by_scan_number:
+            return by_scan_number
 
     matched: list[Document] = []
     for document in documents:
-        if document.vendor_nif != invoice.issuer_nif:
+        if normalise_nif(document.vendor_nif) != normalise_nif(invoice.issuer_nif):
             continue
         if document.invoice_number and document.invoice_number.strip():
             continue
