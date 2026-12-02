@@ -1,4 +1,8 @@
-"""Public waitlist. Duplicate emails and the honeypot answer the same success body."""
+"""Public waitlist. Duplicate emails and the honeypot answer the same success body.
+
+A newly stored signup sends one confirmation when Resend is configured. A duplicate,
+a honeypot, or a mail failure keeps the same public success body.
+"""
 
 import json
 import uuid
@@ -13,6 +17,7 @@ from app.core.database import get_db
 from app.core.rate_limit import RATE_LIMITS, limiter
 from app.models.waitlist import WaitlistSignup
 from app.services.waitlist import email_ok, honeypot_filled, normalize_email, optional_text
+from app.services.waitlist_mail import send_waitlist_confirmation
 
 router = APIRouter()
 
@@ -76,4 +81,7 @@ async def create_waitlist_signup(request: Request, db: Session = Depends(get_db)
         db.commit()
     except IntegrityError:
         db.rollback()
+        return _reply(200)
+
+    await send_waitlist_confirmation(email, payload.get("lang"), row.id)
     return _reply(200)
