@@ -76,6 +76,16 @@ export function PrivacyPage() {
         </ul>
         <p>{t.demoBody}</p>
 
+        <h2>{t.waitlistHeading}</h2>
+        <p>{t.waitlistIntro}</p>
+        <ul>
+          {t.waitlistItems.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+        <p>{t.waitlistNoIp}</p>
+        <p>{t.waitlistRemoval}</p>
+
         <h2>{t.purposesHeading}</h2>
         <ul>
           {t.purposes.map((item) => (

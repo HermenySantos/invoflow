@@ -27,6 +27,11 @@ type PrivacyCopy = {
   transfersHeading: string;
   transfersBody: string;
   missingControllerDetails: string;
+  waitlistHeading: string;
+  waitlistIntro: string;
+  waitlistItems: string[];
+  waitlistNoIp: string;
+  waitlistRemoval: string;
   rightsHeading: string;
   rightsBody: string;
   rightsItems: string[];
@@ -90,6 +95,18 @@ export const privacyCopy: Record<PrivacyLang, PrivacyCopy> = {
     transfersBody:
       'Clerk (autenticação), Sentry (relatórios de erro) e Cloudflare (ficheiros e rede) são empresas estabelecidas nos Estados Unidos. Quando os dados são tratados por esses destinatários, os instrumentos previstos são as cláusulas contratuais-tipo adotadas pela Comissão Europeia e, se o destinatário estiver certificado, o Quadro de Privacidade de Dados UE-EUA (EU-US Data Privacy Framework).',
     missingControllerDetails: 'Morada e NIF disponibilizados mediante pedido',
+    waitlistHeading: 'Lista de espera',
+    waitlistIntro:
+      'Se deixar o email na página inicial, o email fica na lista para novidades da Invoflow. Guardamos apenas:',
+    waitlistItems: [
+      'O email, em minúsculas e na forma normalizada.',
+      'O registo de que marcou a caixa de consentimento.',
+      'Os campos opcionais utm_source, utm_medium e utm_campaign, quando o pedido os traz.',
+      'A data e a hora em que o pedido chegou.',
+    ],
+    waitlistNoIp: 'O registo da lista não inclui o endereço IP.',
+    waitlistRemoval:
+      'Não há uma forma automática de sair da lista. Para pedir a remoção, escreva para o contacto já publicado nesta página.',
     rightsHeading: 'Direitos',
     rightsBody:
       'Pode pedir acesso, retificação, apagamento, limitação e portabilidade dos seus dados pessoais, e opor-se ao tratamento baseado em interesse legítimo. Pode apresentar reclamação à Comissão Nacional de Proteção de Dados (cnpd.pt).',
@@ -158,6 +175,18 @@ export const privacyCopy: Record<PrivacyLang, PrivacyCopy> = {
     transfersBody:
       'Clerk (authentication), Sentry (error reports) and Cloudflare (files and network) are companies established in the United States. Where those recipients process data, the instruments provided for are the European Commission’s standard contractual clauses and, if the recipient is certified, the EU-US Data Privacy Framework.',
     missingControllerDetails: 'Address and NIF are available on request',
+    waitlistHeading: 'Waitlist',
+    waitlistIntro:
+      'If you leave your email on the homepage, it stays on the list for news about Invoflow. We store only:',
+    waitlistItems: [
+      'The email, lowercased and normalised.',
+      'A record that you ticked the consent box.',
+      'The optional fields utm_source, utm_medium and utm_campaign, when the request includes them.',
+      'The date and time the request arrived.',
+    ],
+    waitlistNoIp: 'The waitlist record does not include the IP address.',
+    waitlistRemoval:
+      'There is no automated way to leave the list. To ask for removal, write to the contact already published on this page.',
     rightsHeading: 'Your rights',
     rightsBody:
       'You can ask for access, rectification, erasure, restriction, and portability of your personal data, and object to processing based on legitimate interests. You can lodge a complaint with the Portuguese data protection authority, CNPD (cnpd.pt).',

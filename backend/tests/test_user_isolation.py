@@ -389,6 +389,22 @@ def _efatura_pull(client: TestClient, w: World) -> list[httpx.Response]:
     return [pull, listed]
 
 
+# ── waitlist (public, no user scope) ──
+
+
+@attack("POST", "/api/waitlist")
+def _join_waitlist(client: TestClient, w: World) -> list[httpx.Response]:
+    """A signup is not an account. The body must not echo another user's records."""
+    response = client.post(
+        "/api/waitlist",
+        json={"email": "lista@example.com", "consent": True, "extra": ""},
+        headers=w.b,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    return [response]
+
+
 # ── tests ──
 
 
