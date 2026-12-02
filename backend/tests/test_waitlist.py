@@ -1,6 +1,8 @@
 """POST /api/waitlist stores one normalised email and does not keep the client address."""
 
+import asyncio
 import logging
+import time
 from datetime import datetime, timedelta
 
 import httpx
@@ -137,7 +139,7 @@ def test_honeypot_requests_count_toward_the_rate_limit(client: TestClient, db: S
 PT_TEXT = (
     "Obrigado. O seu email está na lista da Invoflow.\n"
     "\n"
-    "Se este pedido não foi seu, pode ignorar esta mensagem.\n"
+    "Se este pedido não foi seu, responda a esta mensagem para retirarmos o seu email da lista.\n"
     "\n"
     "Invoflow\n"
     "contacto@invoflow.pt\n"
@@ -145,7 +147,7 @@ PT_TEXT = (
 EN_TEXT = (
     "Thanks. Your email is on the Invoflow list.\n"
     "\n"
-    "If this request wasn't yours, you can ignore this message.\n"
+    "If this request wasn't yours, reply to this message and we will remove your email from the list.\n"
     "\n"
     "Invoflow\n"
     "contacto@invoflow.pt\n"
@@ -164,6 +166,7 @@ def resend(monkeypatch):
     class Client:
         status_code = 200
         error = None
+        before_post = None
 
         def __init__(self, *args, **kwargs):
             pass
@@ -175,6 +178,8 @@ def resend(monkeypatch):
             return False
 
         async def post(self, url, headers=None, json=None):
+            if Client.before_post is not None:
+                Client.before_post()
             posts.append({"url": url, "headers": headers, "json": json})
             if Client.error is not None:
                 raise Client.error
@@ -315,6 +320,69 @@ def test_resend_http_error_does_not_break_signup(client: TestClient, db: Session
     assert "HTTP 503" in logged
     assert "ana@example.com" not in logged
     assert "Ana@Example.com" not in logged
+    assert "test-resend-key" not in logged
+
+
+def test_confirmation_runs_after_the_response_without_the_request_session(
+    client: TestClient, db: Session, resend
+):
+    """The Resend call sees the request session already closed, and its own session too."""
+    from app.core.database import get_db as real_get_db
+    from app.main import app
+    from tests.conftest import TestingSessionLocal, override_get_db
+
+    opened = []
+
+    def tracking_get_db():
+        session = TestingSessionLocal()
+        record = {"session": session, "open": True}
+        opened.append(record)
+        try:
+            yield session
+        finally:
+            record["open"] = False
+            session.close()
+
+    def before_post():
+        opened_now.append([record["open"] for record in opened])
+        opened_now.append([record["session"].in_transaction() for record in opened])
+
+    opened_now = []
+    app.dependency_overrides[real_get_db] = tracking_get_db
+    resend.before_post = before_post
+    try:
+        response = post(client, "Ana@Example.com")
+    finally:
+        app.dependency_overrides[real_get_db] = override_get_db
+
+    assert response.status_code == 200
+    assert response.content == OK
+    assert rows(db)[0].email == "ana@example.com"
+    assert len(resend.posts) == 1
+    # First session is the request. The next is the confirmation's own session.
+    assert len(opened) == 2
+    assert opened_now[0] == [False, False]
+    assert opened_now[1] == [False, False]
+
+
+def test_resend_deadline_bounds_the_whole_call(client: TestClient, db: Session, resend, monkeypatch, caplog):
+    async def hang(self, url, headers=None, json=None):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(waitlist_mail, "DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(resend, "post", hang)
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="app.services.waitlist_mail"):
+        response = post(client, "Ana@Example.com")
+    elapsed = time.monotonic() - started
+
+    assert response.status_code == 200
+    assert response.content == OK
+    assert rows(db)[0].email == "ana@example.com"
+    assert elapsed < 0.5
+    logged = _mail_log(caplog)
+    assert "TimeoutError" in logged
+    assert "ana@example.com" not in logged
     assert "test-resend-key" not in logged
 
 

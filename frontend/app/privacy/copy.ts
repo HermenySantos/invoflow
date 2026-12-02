@@ -90,14 +90,15 @@ export const privacyCopy: Record<PrivacyLang, PrivacyCopy> = {
       'Cloudflare R2 — ficheiros dos recibos e cópias de segurança.',
       'Clerk — autenticação, quando o modo de demonstração está desligado.',
       'Sentry — relatórios de erro, opcional.',
+      'Resend — envia o email de confirmação da lista de espera e, para isso, recebe o endereço de email da inscrição.',
     ],
     transfersHeading: 'Transferências internacionais',
     transfersBody:
-      'Clerk (autenticação), Sentry (relatórios de erro) e Cloudflare (ficheiros e rede) são empresas estabelecidas nos Estados Unidos. Quando os dados são tratados por esses destinatários, os instrumentos previstos são as cláusulas contratuais-tipo adotadas pela Comissão Europeia e, se o destinatário estiver certificado, o Quadro de Privacidade de Dados UE-EUA (EU-US Data Privacy Framework).',
+      'Clerk (autenticação), Sentry (relatórios de erro), Cloudflare (ficheiros e rede) e Resend (email de confirmação da lista de espera) são empresas estabelecidas nos Estados Unidos. Quando os dados são tratados por esses destinatários, os instrumentos previstos são as cláusulas contratuais-tipo adotadas pela Comissão Europeia e, se o destinatário estiver certificado, o Quadro de Privacidade de Dados UE-EUA (EU-US Data Privacy Framework).',
     missingControllerDetails: 'Morada e NIF disponibilizados mediante pedido',
     waitlistHeading: 'Lista de espera',
     waitlistIntro:
-      'Se deixar o email na página inicial, o email fica na lista para novidades da Invoflow. Guardamos apenas:',
+      'Se deixar o email na página inicial, o email fica na lista para novidades da Invoflow. Depois de uma inscrição nova, enviamos um email de confirmação para esse endereço. Guardamos apenas:',
     waitlistItems: [
       'O email, em minúsculas e na forma normalizada.',
       'O registo de que marcou a caixa de consentimento.',
@@ -170,14 +171,15 @@ export const privacyCopy: Record<PrivacyLang, PrivacyCopy> = {
       'Cloudflare R2 — receipt files and backups.',
       'Clerk — authentication, when demo mode is off.',
       'Sentry — error reports, optional.',
+      'Resend — sends the waitlist confirmation email and receives the signup email address to do that.',
     ],
     transfersHeading: 'International transfers',
     transfersBody:
-      'Clerk (authentication), Sentry (error reports) and Cloudflare (files and network) are companies established in the United States. Where those recipients process data, the instruments provided for are the European Commission’s standard contractual clauses and, if the recipient is certified, the EU-US Data Privacy Framework.',
+      'Clerk (authentication), Sentry (error reports), Cloudflare (files and network) and Resend (waitlist confirmation email) are companies established in the United States. Where those recipients process data, the instruments provided for are the European Commission’s standard contractual clauses and, if the recipient is certified, the EU-US Data Privacy Framework.',
     missingControllerDetails: 'Address and NIF are available on request',
     waitlistHeading: 'Waitlist',
     waitlistIntro:
-      'If you leave your email on the homepage, it stays on the list for news about Invoflow. We store only:',
+      'If you leave your email on the homepage, it stays on the list for news about Invoflow. After a new signup, we send one confirmation email to that address. We store only:',
     waitlistItems: [
       'The email, lowercased and normalised.',
       'A record that you ticked the consent box.',

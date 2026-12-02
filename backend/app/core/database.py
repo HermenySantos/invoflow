@@ -52,6 +52,29 @@ def get_db():
         db.close()
 
 
+def background_sessions(request):
+    """Sessions for work after the response, from the same get_db the request used.
+
+    The dependency generator is kept until close(), so the session stays usable
+    and the connection is released when close() runs.
+    """
+    dependency = request.app.dependency_overrides.get(get_db, get_db)
+
+    def open_session():
+        generator = dependency()
+        session = next(generator)
+
+        def close() -> None:
+            try:
+                session.close()
+            finally:
+                generator.close()
+
+        return session, close
+
+    return open_session
+
+
 def add_missing_nullable_columns(bind) -> list[str]:
     """Development helper: add nullable model columns an existing local table lacks.
 

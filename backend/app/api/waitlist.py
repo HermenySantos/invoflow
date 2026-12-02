@@ -8,16 +8,16 @@ import json
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import background_sessions, get_db
 from app.core.rate_limit import RATE_LIMITS, limiter
 from app.models.waitlist import WaitlistSignup
 from app.services.waitlist import email_ok, honeypot_filled, normalize_email, optional_text
-from app.services.waitlist_mail import send_waitlist_confirmation
+from app.services.waitlist_mail import deliver_waitlist_confirmation
 
 router = APIRouter()
 
@@ -46,7 +46,13 @@ def _consent(value) -> bool:
 
 @router.post("/waitlist")
 @limiter.limit(RATE_LIMITS["waitlist"])
-async def create_waitlist_signup(request: Request, db: Session = Depends(get_db)):
+async def create_waitlist_signup(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    # function scope releases this connection before the response, and before
+    # the confirmation task. The task opens its own session.
+    db: Session = Depends(get_db, scope="function"),
+):
     """Store one email. The limiter keys by client address in memory and writes nothing about it."""
     if not _json_request(request):
         return _reply(400)
@@ -67,8 +73,11 @@ async def create_waitlist_signup(request: Request, db: Session = Depends(get_db)
     if not (email_ok(email) and _consent(payload.get("consent"))):
         return _reply(400)
 
+    # Fixed before commit. Reading the id afterwards would start another
+    # transaction on this request session.
+    signup_id = str(uuid.uuid4())
     row = WaitlistSignup(
-        id=str(uuid.uuid4()),
+        id=signup_id,
         email=email,
         consent=True,
         utm_source=optional_text(payload.get("utm_source")),
@@ -83,5 +92,10 @@ async def create_waitlist_signup(request: Request, db: Session = Depends(get_db)
         db.rollback()
         return _reply(200)
 
-    await send_waitlist_confirmation(email, payload.get("lang"), row.id)
+    background_tasks.add_task(
+        deliver_waitlist_confirmation,
+        background_sessions(request),
+        signup_id,
+        payload.get("lang"),
+    )
     return _reply(200)
