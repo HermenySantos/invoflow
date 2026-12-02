@@ -6,7 +6,7 @@ Upload a Portuguese receipt or invoice → IVA estimate → accountant pack.
 
 This is a personal MIT product. It does not include Dorier / employer IP.
 
-The public landing at `/` follows the Eggbot Invoflow landing spec (CVO integrate). Do not replace it with a second marketing design.
+The public page at `/` is the v5 email waitlist (Portuguese by default, with an English toggle). Do not put a price, a pilot offer, or a second marketing design on it.
 
 ## One path: Docker Compose
 
@@ -83,9 +83,9 @@ Poetry is optional: `cd backend && poetry install && poetry run uvicorn app.main
 
 IVA is an **estimate for review**, not a filing. Sales VAT is not entered in this version.
 
-## Landing (Eggbot spec)
+## Landing
 
-`/` is the Invoflow marketing page: PT first, boring SMB tone, single scroll, tokens from the Eggbot spec. Primary CTA goes to `/upload` (live in this repo). There is no waitlist, no fake counts, no “AI-powered” headline.
+`/` is the email waitlist. The form posts to `POST /api/waitlist`, which stores the address in Postgres. Signed-in routes (`/receipts`, `/summary`, `/upload`, `/scan`, `/settings`, `/sign-in`, `/sign-up`) are unchanged. The homepage does not show a price or a pilot offer.
 
 `/privacy` is a stub. CVO: replace with real legal copy when hosting.
 

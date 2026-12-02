@@ -51,6 +51,7 @@ RATE_LIMITS = {
     "efatura": lambda: settings.rate_limit_efatura,
     "account_export": lambda: settings.rate_limit_account_export,
     "health": lambda: settings.rate_limit_health,
+    "waitlist": lambda: settings.rate_limit_waitlist,
 }
 
 

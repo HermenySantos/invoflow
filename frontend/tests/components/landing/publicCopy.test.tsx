@@ -1,14 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LandingPage } from '@/components/landing/LandingPage';
-import { AuthProvider } from '@/components/providers/AuthProvider';
-import { isDemoMode } from '@/lib/demoUser';
 import { PrivacyPage } from '@/app/privacy/PrivacyPage';
-
-vi.mock('@clerk/nextjs', () => ({
-  useUser: () => ({ user: null, isLoaded: true, isSignedIn: false }),
-  useClerk: () => ({ signOut: vi.fn() }),
-}));
 
 function memoryStorage(): Storage {
   const items = new Map<string, string>();
@@ -22,41 +15,63 @@ function memoryStorage(): Storage {
   };
 }
 
-describe('landing pilot and limits', () => {
+describe('waitlist homepage', () => {
   beforeEach(() => {
     vi.stubGlobal('localStorage', memoryStorage());
+    vi.stubGlobal('fetch', vi.fn());
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('shows the pilot offer, the sales-VAT limit, and demo mode', () => {
-    render(
-      <AuthProvider>
-        <LandingPage />
-      </AuthProvider>,
-    );
+  it('shows the email and consent form, with no price and no discount', () => {
+    render(<LandingPage />);
 
-    expect(screen.getByRole('heading', { name: 'Pack IVA' })).toBeInTheDocument();
-    expect(screen.getByText('~190 €')).toBeInTheDocument();
-    expect(screen.getByText('por trimestre')).toBeInTheDocument();
-    expect(screen.getByText(/primeiro trimestre com desconto/)).toBeInTheDocument();
-    expect(screen.getByText('Carregar faturas e recibos')).toBeInTheDocument();
-    expect(screen.getByText('Estimativa de IVA')).toBeInTheDocument();
-    expect(screen.getByText(/pronto para o contabilista/)).toBeInTheDocument();
-    expect(screen.getByText(/não substitui o contabilista/)).toBeInTheDocument();
-    expect(screen.getByText(/Este valor ignora o IVA das vendas/)).toBeInTheDocument();
-    expect(screen.getByText('Exemplo ilustrativo · março de 2026')).toBeInTheDocument();
-    expect(screen.getByText('Estimativa')).toBeInTheDocument();
-    expect(screen.getByText('Prazo de entrega: 20 de maio de 2026')).toBeInTheDocument();
-    expect(screen.getByText(/entra com 0,00 €/)).toBeInTheDocument();
-    expect(screen.queryByText(/486/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/20 de abril/)).not.toBeInTheDocument();
-    if (isDemoMode) {
-      expect(screen.getByText(/armazenamento de ficheiros são simulados/)).toBeInTheDocument();
-      expect(screen.getByText(/O OCR é simulado/)).toBeInTheDocument();
-    }
+    expect(document.documentElement.lang).toBe('pt-PT');
+    expect(screen.getByRole('heading', { level: 1, name: 'Acabe com as surpresas de IVA no fim do trimestre.' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Email')).toBeEnabled();
+    expect(screen.getByRole('checkbox')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Avisem-me' })).toBeEnabled();
+    expect(screen.queryByText('Inscrições abrem em breve.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/190/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/desconto/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Covilhã/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/fundador/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/piloto/i)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'política de privacidade' })[0]).toHaveAttribute('href', '/privacy');
+    expect(screen.getByRole('link', { name: 'Privacidade' })).toHaveAttribute('href', '/privacy');
+  });
+
+  it('posts the email and consent to the waitlist endpoint and shows thanks', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200 } as Response);
+    render(<LandingPage />);
+
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@oficina.pt' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Avisem-me' }));
+
+    expect(await screen.findByRole('heading', { name: 'Obrigado. Está na lista.' })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe('/api/waitlist');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'content-type': 'application/json' });
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      email: 'ana@oficina.pt',
+      consent: true,
+      extra: '',
+      lang: 'pt',
+    });
+  });
+
+  it('switches the page to English', () => {
+    render(<LandingPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+
+    expect(document.documentElement.lang).toBe('en');
+    expect(screen.getByRole('heading', { level: 1, name: 'Stop the VAT surprises at the end of the quarter.' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep me posted' })).toBeEnabled();
   });
 });
 
