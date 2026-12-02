@@ -1,3 +1,4 @@
+import { EFATURA_COPY_REFUSED } from './efaturaLink';
 import { rateLimitWait } from './rateLimit';
 import { rateLimitSaveStatus } from './rateLimitCopy';
 import { SERIES_MISMATCH_DETAIL } from './reviewEdit';
@@ -24,7 +25,7 @@ const STATUS_FALLBACKS: Record<number, string> = {
 
 /** The PT-PT details PATCH /documents/{id} sends, per status. Must match the backend constants word for word. */
 const KNOWN_PT_PT_DETAILS: Record<number, ReadonlySet<string>> = {
-  409: new Set(['Já existe outro documento com este NIF e n.º.']),
+  409: new Set(['Já existe outro documento com este NIF e n.º.', ...EFATURA_COPY_REFUSED]),
   422: new Set([
     'O valor líquido mais o IVA tem de ser igual ao total.',
     'Indique o tipo de documento antes de o marcar como pronto.',

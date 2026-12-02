@@ -9,6 +9,7 @@ import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERI
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { saveErrorMessage } from '@/lib/saveError';
+import { EFATURA_COPY_BUTTON, efaturaLinkWarning } from '@/lib/efaturaLink';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
@@ -28,6 +29,7 @@ import {
   Loader2,
   X,
   Edit3,
+  Link2,
   Calendar,
   Building2,
   Receipt,
@@ -69,12 +71,14 @@ const AUDIT_ACTION_CONFIG: Record<string, { icon: React.ComponentType<{ classNam
   auto_categorize: { icon: Tag, label: 'Categoria atribuída automaticamente' },
   update: { icon: Edit3, label: 'Editado pelo utilizador' },
   delete: { icon: Trash2, label: 'Documento eliminado' },
+  efatura_copy: { icon: Link2, label: 'Valores copiados do e-Fatura' },
 };
 
 const AUDIT_SOURCE_BADGE: Record<string, { label: string; className: string }> = {
   ocr: { label: 'OCR', className: 'bg-blue-100 text-blue-700' },
   user: { label: 'Utilizador', className: 'bg-green-100 text-green-700' },
   system: { label: 'Sistema', className: 'bg-gray-100 text-gray-600' },
+  efatura: { label: 'e-Fatura', className: 'bg-amber-100 text-amber-800' },
 };
 
 /** Relative timestamp in Portuguese */
@@ -105,6 +109,7 @@ export default function ReceiptDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isCopying, setIsCopying] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   /* Set before the first await, so a double tap sends one DELETE even before isDeleting re-renders */
@@ -119,6 +124,18 @@ export default function ReceiptDetailPage() {
       return;
     }
     setError(saveErrorMessage(err));
+  };
+  const copyEfatura = async () => {
+    if (!document?.efatura_link?.can_copy || isCopying) return;
+    setIsCopying(true);
+    setError(null);
+    try {
+      await api.copyEfaturaFigures(document.id);
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setError(saveErrorMessage(err));
+      setIsCopying(false);
+    }
   };
   
   // Edit mode - only when user explicitly wants to edit
@@ -168,6 +185,7 @@ export default function ReceiptDetailPage() {
     setIsLoading(true);
     setError(null);
     setAuditTrail(null);
+    setIsCopying(false);
   }
 
   // Ignore a response that belongs to a previous id. A failed load leaves no receipt to confirm.
@@ -187,6 +205,7 @@ export default function ReceiptDetailPage() {
       invoice_number: '',
     });
     setAuditTrail(null);
+    setIsCopying(false);
     setIsLoading(true);
     setError(null);
 
@@ -654,6 +673,25 @@ export default function ReceiptDetailPage() {
                 })}
               </div>
             )}
+
+            {document.efatura_link ? (
+              <div className="card space-y-2 p-4" data-testid="efatura-link-notice">
+                <p className="text-sm text-amber-900">{efaturaLinkWarning(document.efatura_link.outcome)}</p>
+                <p className="break-all text-sm text-gray-700">
+                  Referência do e-Fatura: {document.efatura_link.source_key}
+                </p>
+                {document.efatura_link.can_copy ? (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-md"
+                    {...softDisabled(isCopying)}
+                    onClick={copyEfatura}
+                  >
+                    {isCopying ? 'A copiar…' : EFATURA_COPY_BUTTON}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
             {isEditing ? (
               /* ========== EDIT MODE ========== */

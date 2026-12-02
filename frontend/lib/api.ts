@@ -169,6 +169,12 @@ class ApiClient {
     });
   }
 
+  async copyEfaturaFigures(id: string) {
+    return this.request<Document>(`/documents/${id}/efatura-copy`, {
+      method: 'POST',
+    });
+  }
+
   // Audit Trail
   async getDocumentAuditTrail(documentId: string): Promise<AuditTrailResponse> {
     return this.request<AuditTrailResponse>(`/audit/documents/${documentId}`);
@@ -345,6 +351,13 @@ export interface Document {
   linked_at_pair?: {
     document_type: string | null;
     invoice_number: string;
+  } | null;
+  /** Set when an e-Fatura import linked this receipt and left its figures in place. */
+  efatura_link?: {
+    source_key: string;
+    outcome: string;
+    warning?: string | null;
+    can_copy: boolean;
   } | null;
   /** Set while an e-Fatura row is held for review next to a receipt it may duplicate. */
   efatura_review?: {

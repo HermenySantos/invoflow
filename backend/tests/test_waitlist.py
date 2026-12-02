@@ -106,6 +106,21 @@ def test_invalid_signups_are_not_stored(client: TestClient, db: Session, monkeyp
     assert rows(db) == []
 
 
+def test_email_of_200_characters_is_stored_and_201_is_refused(client: TestClient, db: Session):
+    accepted = ("a" * 188) + "@example.com"
+    refused = ("a" * 189) + "@example.com"
+    assert len(accepted) == 200
+    assert len(refused) == 201
+
+    stored = post(client, accepted)
+    assert stored.status_code == 200
+    assert rows(db)[0].email == accepted
+
+    rejected = post(client, refused)
+    assert rejected.status_code == 400
+    assert [row.email for row in rows(db)] == [accepted]
+
+
 def test_rate_limit_stops_a_further_signup(client: TestClient, db: Session, monkeypatch):
     monkeypatch.setattr(rate_limit.settings, "rate_limit_waitlist", "2/hour")
 

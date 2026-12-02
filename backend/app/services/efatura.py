@@ -121,13 +121,77 @@ class ImportResult:
     warnings: tuple[str, ...]
 
 
+def _taxpayer_of_username(username: str) -> Optional[str]:
+    """The NIF a sandbox sub-user belongs to, from ``NIF`` or ``NIF/subuser``."""
+    head = username.strip().split("/", 1)[0]
+    if _NIF.fullmatch(head):
+        return head
+    return None
+
+
+def _credential_pair(nif: str, username: str, password: str) -> tuple[str, str]:
+    username = username.strip()
+    if not username or not password:
+        raise EFaturaConfigError(
+            f"Sandbox credential for taxpayer {nif} needs a username and a password"
+        )
+    if _taxpayer_of_username(username) != nif:
+        raise EFaturaConfigError(
+            f"Sandbox username for taxpayer {nif} must be that taxpayer's sub-user"
+        )
+    return username, password
+
+
+def sandbox_credentials(settings: object) -> dict[str, tuple[str, str]]:
+    """Username and password per taxpayer NIF. Empty when nothing is configured.
+
+    ``EFATURA_SANDBOX_SECRETS`` is a JSON object keyed by NIF. The legacy
+    ``EFATURA_USERNAME`` / ``EFATURA_PASSWORD`` pair applies only to the NIF in
+    that username, and only when the map has no entry for it. A password is
+    never used for a different taxpayer. Nothing here is written to a table.
+    """
+    raw = str(getattr(settings, "efatura_sandbox_secrets", "") or "").strip()
+    secrets: dict[str, tuple[str, str]] = {}
+    if raw:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise EFaturaConfigError("EFATURA_SANDBOX_SECRETS is not valid JSON") from exc
+        if not isinstance(data, dict):
+            raise EFaturaConfigError(
+                "EFATURA_SANDBOX_SECRETS must be an object keyed by taxpayer NIF"
+            )
+        for nif, cred in data.items():
+            if not isinstance(nif, str) or not _NIF.fullmatch(nif):
+                raise EFaturaConfigError(
+                    "EFATURA_SANDBOX_SECRETS keys must be 9-digit taxpayer NIFs"
+                )
+            if not isinstance(cred, dict):
+                raise EFaturaConfigError(
+                    f"Sandbox credential for taxpayer {nif} must be an object"
+                )
+            password = cred.get("password")
+            secrets[nif] = _credential_pair(
+                nif,
+                str(cred.get("username") or ""),
+                password if isinstance(password, str) else "",
+            )
+    username = str(getattr(settings, "efatura_username", "") or "")
+    password = str(getattr(settings, "efatura_password", "") or "")
+    legacy = _taxpayer_of_username(username)
+    if legacy and password and legacy not in secrets:
+        secrets[legacy] = _credential_pair(legacy, username, password)
+    return secrets
+
+
 def build_efatura_client(settings: object) -> EFaturaClient:
     """Select the adapter. Do not call this from lifespan.
 
     Flag off raises EFaturaDisabled and does not open the fixture.
-    An empty endpoint uses the fixture. A set endpoint with a blank username,
-    password, or AT public key raises EFaturaConfigError. Otherwise the SOAP
-    adapter is returned and its fetch does not connect.
+    An empty endpoint uses the fixture and does not read a secret.
+    A set endpoint with no per-taxpayer credential, or a blank AT public key,
+    raises EFaturaConfigError. Otherwise the SOAP adapter is returned and its
+    fetch does not connect.
     """
     enabled = bool(getattr(settings, "efatura_pull_enabled", False))
     if not enabled:
@@ -137,18 +201,16 @@ def build_efatura_client(settings: object) -> EFaturaClient:
     if not endpoint:
         return FixtureEFaturaClient()
 
-    username = str(getattr(settings, "efatura_username", "") or "").strip()
-    password = str(getattr(settings, "efatura_password", "") or "")
+    secrets = sandbox_credentials(settings)
     at_public_key = str(getattr(settings, "efatura_at_public_key_pem", "") or "").strip()
-    if not username or not password or not at_public_key:
+    if not secrets or not at_public_key:
         raise EFaturaConfigError(
             "EFATURA_ENDPOINT is set but EFATURA_USERNAME, EFATURA_PASSWORD, "
-            "or EFATURA_AT_PUBLIC_KEY_PEM is empty"
+            "EFATURA_SANDBOX_SECRETS, or EFATURA_AT_PUBLIC_KEY_PEM is empty"
         )
     return SoapEFaturaClient(
         endpoint=endpoint,
-        username=username,
-        password=password,
+        secrets=secrets,
         at_public_key_pem=at_public_key,
         client_cert_pem=str(getattr(settings, "efatura_client_cert_pem", "") or ""),
         client_key_pem=str(getattr(settings, "efatura_client_key_pem", "") or ""),
@@ -178,26 +240,58 @@ class FixtureEFaturaClient:
 
 
 class SoapEFaturaClient:
-    """Selected when sandbox settings are present. fetch does not connect."""
+    """Selected when sandbox settings are present. fetch does not connect.
+
+    The password for one taxpayer is not kept as the client's only password.
+    ``fetch`` reads the credential for ``query.taxpayer_nif`` and no other.
+    """
 
     def __init__(
         self,
         *,
         endpoint: str,
-        username: str,
-        password: str,
         at_public_key_pem: str,
+        secrets: Optional[dict[str, tuple[str, str]]] = None,
+        username: str = "",
+        password: str = "",
         client_cert_pem: str = "",
         client_key_pem: str = "",
     ) -> None:
         self._endpoint = endpoint
-        self._username = username
-        self._password = password
         self._at_public_key_pem = at_public_key_pem
         self._client_cert_pem = client_cert_pem
         self._client_key_pem = client_key_pem
+        checked: dict[str, tuple[str, str]] = {}
+        for nif, cred in (secrets or {}).items():
+            if not isinstance(cred, tuple) or len(cred) != 2:
+                raise EFaturaConfigError(
+                    f"Sandbox credential for taxpayer {nif} must be a username and a password"
+                )
+            checked[nif] = _credential_pair(nif, cred[0], cred[1])
+        legacy = _taxpayer_of_username(username)
+        if legacy and password and legacy not in checked:
+            checked[legacy] = _credential_pair(legacy, username, password)
+        self._secrets = checked
+
+    def username_for(self, taxpayer_nif: str) -> str:
+        """The sub-user for this taxpayer only. Raises when that NIF has no secret."""
+        cred = self._secrets.get(taxpayer_nif)
+        if cred is None:
+            raise EFaturaConfigError(
+                "No sandbox credential for this taxpayer. "
+                "Set EFATURA_SANDBOX_SECRETS keyed by that NIF."
+            )
+        return cred[0]
 
     def fetch(self, query: InvoiceQuery) -> tuple[EFaturaInvoice, ...]:
+        nif = getattr(query, "taxpayer_nif", None)
+        if not isinstance(nif, str):
+            raise EFaturaConfigError(
+                "No sandbox credential for this taxpayer. "
+                "Set EFATURA_SANDBOX_SECRETS keyed by that NIF."
+            )
+        # Select this taxpayer's sub-user before any socket. GIL-137 still does not connect.
+        self.username_for(nif)
         raise NotImplementedError("e-Fatura test-environment consultation is not implemented")
 
 
@@ -321,6 +415,17 @@ class AccountBusy(Exception):
     """The account lock was not free within the wait. The transaction is aborted."""
 
 
+class CopyRefused(Exception):
+    """The user asked to copy AT figures and this link cannot.
+
+    reason is no_document, hidden, or no_totals. Nothing was written.
+    """
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)
+
+
 def lock_account(db: Session, user_id: str, *, wait_seconds: int) -> None:
     """Serialise a pull with the account's edits that change how its rows match.
 
@@ -336,19 +441,21 @@ def lock_account(db: Session, user_id: str, *, wait_seconds: int) -> None:
     frees the lock. Waiters share one budget, counted from the earliest of the
     current holder's start and the oldest waiter's start, in every worker, so
     a retry does not wait the whole budget again. Past MAX_LOCK_WAITERS, or
-    once the budget is spent, a waiter only tries the lock once. Raises
+    once the budget is spent, a waiter only tries the lock once. The count and
+    the waiter tag are published under one advisory lock, so simultaneous
+    arrivals cannot all pass the cap before any tag is visible. That advisory
+    lock is released before this session waits on the account row. Raises
     AccountBusy when the lock is not free in time.
     """
     query = db.query(User.id).filter(User.id == user_id)
     if db.get_bind().dialect.name != "postgresql":
         query.with_for_update(key_share=True).one_or_none()
         return
-    remaining_ms = _shared_wait_ms(db, user_id, wait_seconds)
+    remaining_ms = _admit_waiter(db, user_id, wait_seconds)
     try:
         if remaining_ms <= 0:
             query.with_for_update(key_share=True, nowait=True).one_or_none()
         else:
-            _tag_lock(db, user_id, "w")
             # lock_timeout restarts for each lock in the queue (the tuple, then
             # the holder), so only statement_timeout bounds the whole wait.
             db.execute(text(f"SET LOCAL lock_timeout = '{int(remaining_ms)}ms'"))
@@ -362,6 +469,34 @@ def lock_account(db: Session, user_id: str, *, wait_seconds: int) -> None:
     db.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
     db.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = '{LOCK_HOLDER_IDLE_SECONDS}s'"))
     db.execute(text(f"SET LOCAL statement_timeout = '{LOCK_HOLDER_STATEMENT_SECONDS}s'"))
+
+
+def _admit_waiter(db: Session, user_id: str, wait_seconds: int) -> int:
+    """What is left of the lock budget, after this session is visible as a waiter.
+
+    The advisory lock is session-level and is released before the caller waits
+    on the account row. A failure rolls the transaction back, which clears a
+    waiter tag, and then releases the advisory lock so a pooled connection
+    does not keep it.
+    """
+    params = {"key": f"{_LOCK_TAG}admit:{user_id}"}
+    db.execute(text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"), params)
+    try:
+        remaining_ms = _shared_wait_ms(db, user_id, wait_seconds)
+        if remaining_ms > 0:
+            _tag_lock(db, user_id, "w")
+        return remaining_ms
+    finally:
+        _unlock_admission(db, params)
+
+
+def _unlock_admission(db: Session, params: dict[str, str]) -> None:
+    unlock = text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))")
+    try:
+        db.execute(unlock, params)
+    except Exception:
+        db.rollback()
+        db.execute(unlock, params)
 
 
 def _tag_lock(db: Session, user_id: str, role: str) -> None:
@@ -1928,3 +2063,94 @@ def _parse_invoice(row: dict) -> EFaturaInvoice:
         atcud=None if atcud is None else str(atcud),
         issuer_name=None if issuer_name is None else str(issuer_name),
     )
+
+
+def _copyable_totals(invoice: EFaturaInvoice) -> Optional[tuple[Decimal, Decimal, Decimal]]:
+    net = _non_negative(invoice.net_total)
+    gross = _non_negative(invoice.gross_total)
+    if net is None or gross is None or _iva_sum(invoice) is None:
+        return None
+    vat = _iva_amount(invoice)
+    if vat < 0:
+        return None
+    return net, vat, gross
+
+
+def payload_has_copyable_totals(payload: dict) -> bool:
+    """True when the stored consultation has net, VAT and gross to copy."""
+    if not isinstance(payload, dict):
+        return False
+    try:
+        invoice = _parse_invoice(payload)
+    except (KeyError, TypeError, ValueError):
+        return False
+    return _copyable_totals(invoice) is not None
+
+
+def _audit_money(value: object) -> Optional[str]:
+    if value is None:
+        return None
+    return format(Decimal(str(value)).quantize(_CENT), "f")
+
+
+def copy_link_figures(db: Session, *, user_id: str, link: EfaturaLink) -> Document:
+    """Copy issuer name, number, date, net, VAT and gross from this link onto its receipt.
+
+    Refuses when the link has no document, the document is hidden, or the
+    payload has no totals. Does not copy the supplier NIF or any other field.
+    Writes an audit row with source ``efatura`` and the previous values.
+    ``import_purchases`` does not call this.
+    """
+    if link.user_id != user_id or not link.document_id:
+        raise CopyRefused("no_document")
+    document = db.get(Document, link.document_id)
+    if document is None or document.user_id != user_id:
+        raise CopyRefused("no_document")
+    if document.deleted_at is not None or link.outcome == "linked_hidden":
+        raise CopyRefused("hidden")
+    try:
+        payload = json.loads(link.payload_json)
+    except json.JSONDecodeError as exc:
+        raise CopyRefused("no_totals") from exc
+    if not isinstance(payload, dict):
+        raise CopyRefused("no_totals")
+    try:
+        invoice = _parse_invoice(payload)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise CopyRefused("no_totals") from exc
+    totals = _copyable_totals(invoice)
+    if totals is None:
+        raise CopyRefused("no_totals")
+    net, vat, gross = totals
+    before = {
+        "vendor_name": document.vendor_name,
+        "invoice_number": document.invoice_number,
+        "document_date": document.document_date.isoformat() if document.document_date else None,
+        "net_amount": _audit_money(document.net_amount),
+        "vat_amount": _audit_money(document.vat_amount),
+        "gross_amount": _audit_money(document.gross_amount),
+    }
+    document.vendor_name = invoice.issuer_name
+    document.invoice_number = invoice.invoice_number
+    document.document_date = invoice.issue_date
+    document.net_amount = net
+    document.vat_amount = vat
+    document.gross_amount = gross
+    after = {
+        "vendor_name": document.vendor_name,
+        "invoice_number": document.invoice_number,
+        "document_date": document.document_date.isoformat() if document.document_date else None,
+        "net_amount": _audit_money(net),
+        "vat_amount": _audit_money(vat),
+        "gross_amount": _audit_money(gross),
+    }
+    log_event(
+        db,
+        entity_type="document",
+        entity_id=document.id,
+        user_id=user_id,
+        action="efatura_copy",
+        source="efatura",
+        changes={field: {"old": before[field], "new": after[field]} for field in before},
+    )
+    return document

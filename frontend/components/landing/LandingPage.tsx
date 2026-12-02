@@ -105,7 +105,14 @@ function emailProblem(value: string, t: Copy) {
 function failureMessage(response: Response, t: Copy) {
   if (response.status === 429) {
     const seconds = parseRetryAfter(response.headers.get('Retry-After'));
+    // A 5/hour limit counts down in seconds (often a few thousand). From two
+    // minutes up, say minutes. The hour sentence stays for a full hour or more,
+    // so the form never shows a raw multi-thousand-second count.
     if (seconds != null && seconds < 3600) {
+      if (seconds >= 120) {
+        const minutes = Math.ceil(seconds / 60);
+        return t.errorRateLimitMinutes.replace('{minutes}', String(minutes));
+      }
       return t.errorRateLimitSeconds.replace('{seconds}', String(seconds));
     }
     return t.errorRateLimitHour;

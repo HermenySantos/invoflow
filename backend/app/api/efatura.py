@@ -9,6 +9,8 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import RATE_LIMITS, limiter
 from app.core.security import CurrentUser, get_current_user
+from app.models.efatura import EfaturaSubject
+from app.models.user import User
 from app.schemas.efatura import EfaturaPullRequest, EfaturaPullResponse, EfaturaSkipped
 from app.services.efatura import (
     AccountBusy,
@@ -48,6 +50,18 @@ def pull_efatura(
     except EFaturaConfigError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    # A user who already pulled for one taxpayer must not fetch as another sub-user.
+    existing = db.query(User).filter(User.clerk_id == current_user.user_id).one_or_none()
+    if existing is not None:
+        subject = (
+            db.query(EfaturaSubject).filter(EfaturaSubject.user_id == existing.id).one_or_none()
+        )
+        if subject is not None and subject.taxpayer_nif != body.taxpayer_nif:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="taxpayer NIF does not match the one stored for this account",
+            )
+
     try:
         invoices = client.fetch(
             InvoiceQuery(
@@ -58,6 +72,8 @@ def pull_efatura(
         )
     except NotImplementedError as exc:
         raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=str(exc)) from exc
+    except EFaturaConfigError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     user = get_or_create_user(db, current_user)
     try:

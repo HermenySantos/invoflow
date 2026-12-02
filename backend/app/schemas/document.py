@@ -399,6 +399,15 @@ class LinkedAtPair(BaseModel):
     invoice_number: str
 
 
+class EfaturaLinkNotice(BaseModel):
+    """A consultation linked to this receipt. Amounts stay on the receipt until the user copies them."""
+
+    source_key: str
+    outcome: str
+    warning: Optional[str] = None
+    can_copy: bool = False
+
+
 class EfaturaReview(BaseModel):
     """The receipt an e-Fatura row held for review may duplicate."""
     related_document_id: str
@@ -430,6 +439,7 @@ class DocumentResponse(BaseModel):
     at_document_type: Optional[str] = None
     at_invoice_number: Optional[str] = None
     linked_at_pair: Optional[LinkedAtPair] = None
+    efatura_link: Optional[EfaturaLinkNotice] = None
     efatura_review: Optional[EfaturaReview] = None
     document_date: Optional[date]
     net_amount: Optional[Decimal]

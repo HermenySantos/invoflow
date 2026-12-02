@@ -55,7 +55,10 @@ def test_n4_a_matched_save_that_loses_a_lock_clash_is_a_pt_pt_503(
     response = client.patch(f"/api/documents/{document_id}", headers=headers, json={"vendor_nif": "500000000"})
 
     assert response.status_code == 503, response.text
-    assert response.json()["detail"] == DB_BUSY_DETAIL
+    body = response.json()
+    assert body["detail"] == DB_BUSY_DETAIL
+    assert body["error"]["code"] == "DATABASE_BUSY"
+    assert body["error"]["message"] == DB_BUSY_DETAIL
     assert response.headers["retry-after"] == "5"
     db.expire_all()
     assert db.get(Document, document_id).vendor_nif != "500000000"
@@ -71,9 +74,28 @@ def test_n4_a_delete_that_deadlocks_twice_is_a_pt_pt_503_and_keeps_the_row(
     response = client.delete(f"/api/documents/{document_id}", headers=headers)
 
     assert response.status_code == 503, response.text
-    assert response.json()["detail"] == DB_BUSY_DETAIL
+    body = response.json()
+    assert body["detail"] == DB_BUSY_DETAIL
+    assert body["error"]["code"] == "DATABASE_BUSY"
+    assert body["error"]["message"] == DB_BUSY_DETAIL
     db.expire_all()
     assert db.get(Document, document_id).deleted_at is None
+
+
+def test_route_caught_timeout_uses_the_same_envelope(client: TestClient, db: Session, monkeypatch):
+    user, headers = _user(db)
+    document_id = _pull(db, user, _purchase("FT A/1")).created[0]
+    monkeypatch.setattr("app.api.documents.lock_account", _raise(_db_error(dropped=True)))
+
+    response = client.patch(f"/api/documents/{document_id}", headers=headers, json={"vendor_nif": "500000000"})
+
+    assert response.status_code == 503, response.text
+    body = response.json()
+    assert set(body) >= {"detail", "error"}
+    assert body["detail"] == DB_INTERRUPTED_DETAIL
+    assert body["error"]["code"] == "DATABASE_INTERRUPTED"
+    assert body["error"]["message"] == DB_INTERRUPTED_DETAIL
+    assert response.headers["retry-after"] == "5"
 
 
 def test_n4_a_lock_clash_in_any_handler_is_a_coded_pt_pt_503(client: TestClient, monkeypatch):

@@ -100,6 +100,114 @@ describe('waitlist homepage', () => {
     expect(await screen.findByText('Muitos pedidos. Tente outra vez dentro de 90 s.')).toBeInTheDocument();
   });
 
+  it('shows minutes when the wait is at least two minutes', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Retry-After': '3123' }),
+    } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Muitos pedidos. Tente outra vez dentro de 53 minutos.')).toBeInTheDocument();
+    expect(screen.queryByText(/3123/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/uma hora/)).not.toBeInTheDocument();
+  });
+
+  it('shows two minutes at 120 seconds and seconds below that', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Retry-After': '120' }),
+    } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Muitos pedidos. Tente outra vez dentro de 2 minutos.')).toBeInTheDocument();
+  });
+
+  it('shows the hour sentence when the wait is a full hour or more', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Retry-After': '4000' }),
+    } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Muitos pedidos. A espera pode ir até uma hora.')).toBeInTheDocument();
+    expect(screen.queryByText(/4000/)).not.toBeInTheDocument();
+  });
+
+  it('shows minutes in English for the same long wait', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Retry-After': '3123' }),
+    } as Response);
+    render(<LandingPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@oficina.pt' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep me posted' }));
+    expect(await screen.findByText('Too many requests. Try again in 53 minutes.')).toBeInTheDocument();
+    expect(screen.queryByText(/3123/)).not.toBeInTheDocument();
+  });
+
+  it('does not call a server error a rejected email', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 500, headers: new Headers() } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Não foi possível enviar. Tente outra vez daqui a pouco.')).toBeInTheDocument();
+    expect(screen.queryByText('Este email não foi aceite. Verifique-o, por favor.')).not.toBeInTheDocument();
+  });
+
+  it('sends an email of 200 characters and rejects 201 before the request', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200 } as Response);
+    const accepted = `${'a'.repeat(188)}@example.com`;
+    const refused = `${'a'.repeat(189)}@example.com`;
+    expect(accepted).toHaveLength(200);
+    expect(refused).toHaveLength(201);
+
+    const { unmount } = render(<LandingPage />);
+    fillAndSubmit(accepted);
+    expect(await screen.findByRole('heading', { name: 'Obrigado. Está na lista.' })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    unmount();
+
+    vi.mocked(fetch).mockClear();
+    render(<LandingPage />);
+    fillAndSubmit(refused);
+    expect(screen.getByText('Este email não foi aceite. Verifique-o, por favor.')).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not bring old promises back in the Portuguese thank-you', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200 } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    const thanks = await screen.findByRole('heading', { name: 'Obrigado. Está na lista.' });
+    const block = thanks.parentElement as HTMLElement;
+    expect(block).toHaveTextContent('O seu email ficou na lista para novidades da Invoflow.');
+    expect(block).not.toHaveTextContent(/escrevemos/i);
+    expect(block).not.toHaveTextContent(/sabe por email/i);
+    expect(block).not.toHaveTextContent(/unsubscribe/i);
+    expect(block).not.toHaveTextContent(/sai automaticamente/i);
+  });
+
+  it('does not bring old promises back in the English form or FAQ', () => {
+    render(<LandingPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+    const form = document.getElementById('lista') as HTMLElement;
+    const faq = document.getElementById('perguntas') as HTMLElement;
+    expect(form).toHaveTextContent(/no automatic way off the list/i);
+    expect(faq).toHaveTextContent(/Frequently asked questions/);
+    for (const region of [form, faq]) {
+      expect(region).not.toHaveTextContent(/escrevemos/i);
+      expect(region).not.toHaveTextContent(/sabe por email/i);
+      expect(region).not.toHaveTextContent(/unsubscribe/i);
+      expect(region).not.toHaveTextContent(/we'll email/i);
+      expect(region).not.toHaveTextContent(/we will email/i);
+    }
+  });
+
   it('asks for the email to be checked when the server rejects it', async () => {
     vi.mocked(fetch).mockResolvedValue({ ok: false, status: 400, headers: new Headers() } as Response);
     render(<LandingPage />);
@@ -196,5 +304,28 @@ describe('privacy notice', () => {
     expect(screen.getByText('The waitlist record does not include the IP address.')).toBeInTheDocument();
     expect(screen.getByText(/no automated way to leave the list/)).toBeInTheDocument();
     expect(screen.getByText(/keeps them for 10 years/)).toBeInTheDocument();
+  });
+
+  it('does not add an IP item to the waitlist list or restore contacto@invoflow.pt', () => {
+    render(<PrivacyPage />);
+
+    const heading = screen.getByRole('heading', { name: 'Lista de espera' });
+    const list = heading.nextElementSibling?.nextElementSibling as HTMLElement;
+    expect(list.tagName).toBe('UL');
+    expect(list).not.toHaveTextContent(/\bIP\b/);
+    expect(list).not.toHaveTextContent(/endereço IP/i);
+    const removal = screen.getByText(/Não há uma forma automática de sair da lista/);
+    expect(removal).not.toHaveTextContent(/contacto@invoflow\.pt/);
+    expect(screen.queryByText(/contacto@invoflow\.pt/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('hermeny7@hotmail.com').length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+    const enHeading = screen.getByRole('heading', { name: 'Waitlist' });
+    const enList = enHeading.nextElementSibling?.nextElementSibling as HTMLElement;
+    expect(enList.tagName).toBe('UL');
+    expect(enList).not.toHaveTextContent(/\bIP\b/);
+    const enRemoval = screen.getByText(/no automated way to leave the list/i);
+    expect(enRemoval).not.toHaveTextContent(/contacto@invoflow\.pt/);
+    expect(screen.queryByText(/contacto@invoflow\.pt/)).not.toBeInTheDocument();
   });
 });

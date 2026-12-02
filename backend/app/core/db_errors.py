@@ -51,12 +51,25 @@ def retryable(exc: BaseException) -> Optional[tuple[str, str]]:
     return None
 
 
+class RetryableDatabaseError(HTTPException):
+    """A lock, deadlock, or timeout caught by a route.
+
+    Raising this, rather than a plain HTTPException, lets the handler emit the
+    same body as the global OperationalError handler: detail plus error.code.
+    """
+
+    def __init__(self, code: str, message: str):
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=message,
+            headers={"Retry-After": RETRY_AFTER_SECONDS},
+        )
+        self.code = code
+
+
 def retryable_http_error(exc: BaseException) -> Optional[HTTPException]:
     found = retryable(exc)
     if found is None:
         return None
-    return HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail=found[1],
-        headers={"Retry-After": RETRY_AFTER_SECONDS},
-    )
+    code, message = found
+    return RetryableDatabaseError(code, message)

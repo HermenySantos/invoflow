@@ -14,7 +14,13 @@ from app.core.startup import validate_configuration
 from app.models.document import Document
 from app.models.efatura import EfaturaLink
 from app.models.user import User
-from app.services.efatura import EFaturaConfigError, EFaturaDisabled, SoapEFaturaClient, build_efatura_client
+from app.services.efatura import (
+    EFaturaConfigError,
+    EFaturaDisabled,
+    InvoiceQuery,
+    SoapEFaturaClient,
+    build_efatura_client,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +80,25 @@ def test_pull_imports_the_fixture_when_enabled(client: TestClient, db: Session, 
     )
     assert again.status_code == 409
     assert db.query(EfaturaLink).count() > 0
+
+
+def test_a_stored_taxpayer_is_not_fetched_as_another_subuser(client: TestClient, db: Session, monkeypatch):
+    seen = []
+
+    class Recording:
+        def fetch(self, query):
+            seen.append(query.taxpayer_nif)
+            return ()
+
+    _enable(monkeypatch)
+    monkeypatch.setattr("app.api.efatura.build_efatura_client", lambda _settings: Recording())
+    headers = _headers()
+    period = {"period_start": "2020-01-01", "period_end": "2099-12-31"}
+    first = client.post("/api/efatura/pull", json={"taxpayer_nif": "555555555", **period}, headers=headers)
+    assert first.status_code == 200, first.text
+    second = client.post("/api/efatura/pull", json={"taxpayer_nif": "123456789", **period}, headers=headers)
+    assert second.status_code == 409, second.text
+    assert seen == ["555555555"]
 
 
 def test_summary_keeps_a_later_receipt_that_the_projection_drops(
@@ -177,7 +202,7 @@ def test_soap_fetch_is_not_implemented():
         at_public_key_pem="-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----",
     )
     with pytest.raises(NotImplementedError):
-        client.fetch(None)
+        client.fetch(InvoiceQuery("555555555", date(2026, 1, 1), date(2026, 3, 31)))
 
 
 def test_default_boot_does_not_warn_about_efatura():

@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     efatura_endpoint: str = ""
     efatura_username: str = ""
     efatura_password: str = ""
+    # JSON object keyed by taxpayer NIF. Not a column. Empty boots.
+    # {"123456789": {"username": "123456789/1", "password": "…"}}
+    efatura_sandbox_secrets: str = ""
     efatura_at_public_key_pem: str = ""
     efatura_client_cert_pem: str = ""
     efatura_client_key_pem: str = ""
