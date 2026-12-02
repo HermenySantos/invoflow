@@ -104,7 +104,7 @@ export const privacyCopy: Record<PrivacyLang, PrivacyCopy> = {
       'Os campos opcionais utm_source, utm_medium e utm_campaign, quando o pedido os traz.',
       'A data e a hora em que o pedido chegou.',
     ],
-    waitlistNoIp: 'Não guardamos o endereço IP.',
+    waitlistNoIp: 'O registo da lista não inclui o endereço IP.',
     waitlistRemoval:
       'Não há uma forma automática de sair da lista. Para pedir a remoção, escreva para o contacto já publicado nesta página.',
     rightsHeading: 'Direitos',
@@ -184,7 +184,7 @@ export const privacyCopy: Record<PrivacyLang, PrivacyCopy> = {
       'The optional fields utm_source, utm_medium and utm_campaign, when the request includes them.',
       'The date and time the request arrived.',
     ],
-    waitlistNoIp: 'We do not store the IP address.',
+    waitlistNoIp: 'The waitlist record does not include the IP address.',
     waitlistRemoval:
       'There is no automated way to leave the list. To ask for removal, write to the contact already published on this page.',
     rightsHeading: 'Your rights',

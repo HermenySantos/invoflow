@@ -168,7 +168,7 @@ describe('privacy notice', () => {
     expect(screen.getByRole('heading', { name: 'Direitos' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lista de espera' })).toBeInTheDocument();
     expect(screen.getByText(/utm_source, utm_medium e utm_campaign/)).toBeInTheDocument();
-    expect(screen.getByText('Não guardamos o endereço IP.')).toBeInTheDocument();
+    expect(screen.getByText('O registo da lista não inclui o endereço IP.')).toBeInTheDocument();
     expect(screen.getByText(/Não há uma forma automática de sair da lista/)).toBeInTheDocument();
     expect(screen.getByText(/durante 10 anos/)).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('pt');
@@ -193,7 +193,7 @@ describe('privacy notice', () => {
     expect(screen.getByRole('heading', { name: 'Your rights' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Waitlist' })).toBeInTheDocument();
     expect(screen.getByText(/utm_source, utm_medium and utm_campaign/)).toBeInTheDocument();
-    expect(screen.getByText('We do not store the IP address.')).toBeInTheDocument();
+    expect(screen.getByText('The waitlist record does not include the IP address.')).toBeInTheDocument();
     expect(screen.getByText(/no automated way to leave the list/)).toBeInTheDocument();
     expect(screen.getByText(/keeps them for 10 years/)).toBeInTheDocument();
   });
