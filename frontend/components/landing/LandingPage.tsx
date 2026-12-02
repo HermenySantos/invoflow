@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './demand.css';
+import { parseRetryAfter } from '@/lib/rateLimit';
 import { LANG_KEY, LandingLang, landingCopy } from './copy';
 
 type Copy = (typeof landingCopy)['pt'];
@@ -96,8 +97,21 @@ function readUtm() {
 function emailProblem(value: string, t: Copy) {
   const trimmed = value.trim();
   if (!trimmed) return t.errorEmailEmpty;
+  if (trimmed.length > 200) return t.errorEmailRejected;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return t.errorEmailInvalid;
   return '';
+}
+
+function failureMessage(response: Response, t: Copy) {
+  if (response.status === 429) {
+    const seconds = parseRetryAfter(response.headers.get('Retry-After'));
+    if (seconds != null && seconds < 3600) {
+      return t.errorRateLimitSeconds.replace('{seconds}', String(seconds));
+    }
+    return t.errorRateLimitHour;
+  }
+  if (response.status === 400 || response.status === 413) return t.errorEmailRejected;
+  return t.errorSend;
 }
 
 function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
@@ -147,8 +161,8 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
           extra: extraValue,
         }),
       });
-      if (response.status === 429 || !response.ok) {
-        setErrors({ form: t.errorSend });
+      if (!response.ok) {
+        setErrors({ form: failureMessage(response, t) });
         setSending(false);
         return;
       }
@@ -801,9 +815,6 @@ export function LandingPage() {
           <p className="footer__line">{t.footerLine}</p>
           <p className="footer__links">
             <Link href="/privacy">{t.footerPrivacy}</Link>
-            <span aria-hidden="true">·</span>
-            <span>{t.footerContact}</span>{' '}
-            <a href="mailto:contacto@invoflow.pt">contacto@invoflow.pt</a>
           </p>
           <p className="footer__legal">{t.tokEntity}</p>
         </div>

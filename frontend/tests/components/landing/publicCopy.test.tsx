@@ -41,6 +41,13 @@ describe('waitlist homepage', () => {
     expect(screen.queryByText(/piloto/i)).not.toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'política de privacidade' })[0]).toHaveAttribute('href', '/privacy');
     expect(screen.getByRole('link', { name: 'Privacidade' })).toHaveAttribute('href', '/privacy');
+    expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+    expect(screen.queryByText(/contacto@invoflow\.pt/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/hotmail/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/qualquer momento/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/escrevemos/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/sabe por email/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Não há saída automática/)).toBeInTheDocument();
   });
 
   it('posts the email and consent to the waitlist endpoint and shows thanks', async () => {
@@ -63,6 +70,63 @@ describe('waitlist homepage', () => {
       extra: '',
       lang: 'pt',
     });
+  });
+
+  function fillAndSubmit(email = 'ana@oficina.pt') {
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: email } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Avisem-me' }));
+  }
+
+  it('names an hour when the signup is rate limited', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Retry-After': '3600' }),
+    } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Muitos pedidos. A espera pode ir até uma hora.')).toBeInTheDocument();
+  });
+
+  it('uses a shorter Retry-After when the header is under an hour', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'Retry-After': '90' }),
+    } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Muitos pedidos. Tente outra vez dentro de 90 s.')).toBeInTheDocument();
+  });
+
+  it('asks for the email to be checked when the server rejects it', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 400, headers: new Headers() } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Este email não foi aceite. Verifique-o, por favor.')).toBeInTheDocument();
+    expect(screen.queryByText(/daqui a pouco/)).not.toBeInTheDocument();
+  });
+
+  it('asks for the email to be checked when the body is refused', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 413, headers: new Headers() } as Response);
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Este email não foi aceite. Verifique-o, por favor.')).toBeInTheDocument();
+  });
+
+  it('checks an email longer than the server accepts before sending it', () => {
+    render(<LandingPage />);
+    fillAndSubmit(`${'a'.repeat(80)}@${'b'.repeat(120)}.pt`);
+    expect(screen.getByText('Este email não foi aceite. Verifique-o, por favor.')).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps a short retry for a server or network failure', async () => {
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    render(<LandingPage />);
+    fillAndSubmit();
+    expect(await screen.findByText('Não foi possível enviar. Tente outra vez daqui a pouco.')).toBeInTheDocument();
   });
 
   it('switches the page to English', () => {
@@ -102,6 +166,11 @@ describe('privacy notice', () => {
     expect(screen.getAllByText(/Clerk/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Sentry/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('heading', { name: 'Direitos' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Lista de espera' })).toBeInTheDocument();
+    expect(screen.getByText(/utm_source, utm_medium e utm_campaign/)).toBeInTheDocument();
+    expect(screen.getByText('Não guardamos o endereço IP.')).toBeInTheDocument();
+    expect(screen.getByText(/Não há uma forma automática de sair da lista/)).toBeInTheDocument();
+    expect(screen.getByText(/durante 10 anos/)).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('pt');
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
     expect(document.documentElement.lang).toBe('en');
@@ -122,5 +191,10 @@ describe('privacy notice', () => {
     expect(screen.getByRole('heading', { name: 'International transfers' })).toBeInTheDocument();
     expect(screen.getAllByText(/including NIFs/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('heading', { name: 'Your rights' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Waitlist' })).toBeInTheDocument();
+    expect(screen.getByText(/utm_source, utm_medium and utm_campaign/)).toBeInTheDocument();
+    expect(screen.getByText('We do not store the IP address.')).toBeInTheDocument();
+    expect(screen.getByText(/no automated way to leave the list/)).toBeInTheDocument();
+    expect(screen.getByText(/keeps them for 10 years/)).toBeInTheDocument();
   });
 });
