@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './demand.css';
 import { parseRetryAfter } from '@/lib/rateLimit';
@@ -92,6 +92,47 @@ function readUtm() {
     utm_medium: pick('utm_medium'),
     utm_campaign: pick('utm_campaign'),
   };
+}
+
+/** Soft breaks only: after a local-part dot, before @, and before a domain dot. <wbr> is not copied. */
+export const WAITLIST_WBR = Symbol('wbr');
+
+export function waitlistAddressPieces(address: string): Array<string | typeof WAITLIST_WBR> {
+  const at = address.lastIndexOf('@');
+  const local = at === -1 ? address : address.slice(0, at);
+  const domain = at === -1 ? '' : address.slice(at + 1);
+  const pieces: Array<string | typeof WAITLIST_WBR> = [];
+  const push = (value: string) => {
+    if (!value) return;
+    const last = pieces[pieces.length - 1];
+    if (typeof last === 'string') pieces[pieces.length - 1] = last + value;
+    else pieces.push(value);
+  };
+  local.split('.').forEach((label, index) => {
+    if (index > 0) {
+      push('.');
+      pieces.push(WAITLIST_WBR);
+    }
+    push(label);
+  });
+  if (at !== -1) {
+    pieces.push(WAITLIST_WBR);
+    push('@');
+    domain.split('.').forEach((label, index) => {
+      if (index > 0) {
+        pieces.push(WAITLIST_WBR);
+        push('.');
+      }
+      push(label);
+    });
+  }
+  return pieces;
+}
+
+function WaitlistAddress({ address }: { address: string }) {
+  return waitlistAddressPieces(address).map((piece, index) => (
+    piece === WAITLIST_WBR ? <wbr key={index} /> : <Fragment key={index}>{piece}</Fragment>
+  ));
 }
 
 function emailProblem(value: string, t: Copy) {
@@ -199,7 +240,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
       <div className="thanks" id="thanks" tabIndex={-1} ref={thanksRef}>
         <h3 className="thanks__title">{t.thanksTitle}</h3>
         <p>{t.thanksBody}</p>
-        <strong className="thanks__email">{submitted}</strong>
+        <strong className="thanks__email"><WaitlistAddress address={submitted} /></strong>
         <button type="button" className="btn btn--quiet" onClick={correctEmail}>
           <span>{t.correctEmail}</span>
         </button>

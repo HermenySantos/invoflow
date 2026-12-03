@@ -7,12 +7,53 @@ import path from 'node:path';
 import postcss from 'postcss';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LandingPage } from '@/components/landing/LandingPage';
+import { LandingPage, WAITLIST_WBR, waitlistAddressPieces } from '@/components/landing/LandingPage';
 
 const CSS_PATH = path.resolve(__dirname, '../../../components/landing/demand.css');
 
 /** RFC 5321's 254-character ceiling, with no break opportunity except overflow-wrap. */
 const LONG_EMAIL = `${'a'.repeat(243)}@example.pt`;
+const SAMPLE_EMAIL = 'maria.santos.contabilidade@gmail.com';
+
+function addressHtml(address: string) {
+  return waitlistAddressPieces(address).map((piece) => (
+    piece === WAITLIST_WBR
+      ? '<wbr>'
+      : piece.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+  )).join('');
+}
+
+/** Offsets where a <wbr> belongs: after each local-part dot, before @, before each domain dot. */
+function breakOffsets(address: string) {
+  const at = address.lastIndexOf('@');
+  const local = at === -1 ? address : address.slice(0, at);
+  const domain = at === -1 ? '' : address.slice(at + 1);
+  const offsets: number[] = [];
+  for (let i = 0; i < local.length; i += 1) {
+    if (local[i] === '.') offsets.push(i + 1);
+  }
+  if (at !== -1) {
+    offsets.push(at);
+    for (let i = 0; i < domain.length; i += 1) {
+      if (domain[i] === '.') offsets.push(at + 1 + i);
+    }
+  }
+  return offsets;
+}
+
+function wbrOffsets(element: HTMLElement) {
+  let offset = 0;
+  const found: number[] = [];
+  const walk = (node: Node) => {
+    node.childNodes.forEach((child) => {
+      if (child.nodeType === Node.TEXT_NODE) offset += child.textContent?.length ?? 0;
+      else if (child.nodeName === 'WBR') found.push(offset);
+      else walk(child);
+    });
+  };
+  walk(element);
+  return found;
+}
 
 function memoryStorage(): Storage {
   const items = new Map<string, string>();
@@ -57,6 +98,20 @@ describe('waitlist success state', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('breaks the address at dots and @ without changing the copied text', async () => {
+    succeed();
+    render(<LandingPage />);
+    const address = 'maria.santos.contabilidade@gmail.com';
+    submit(address);
+
+    const strong = (await screen.findByRole('heading', { name: 'Obrigado. Está na lista.' }))
+      .closest('#thanks')
+      ?.querySelector('strong');
+    expect(strong?.textContent).toBe(address);
+    expect(strong?.textContent).not.toMatch(/[\u200B\u200C\u200D\uFEFF\u00AD]/);
+    expect(wbrOffsets(strong as HTMLElement)).toEqual(breakOffsets(address));
   });
 
   it('shows the exact trimmed address inside the thanks focus target', async () => {
@@ -192,6 +247,7 @@ const CHROME = ['/opt/google/chrome/chrome', '/usr/bin/google-chrome-stable'].fi
 
 type Probe = {
   innerWidth: number;
+  innerHeight: number;
   docScrollWidth: number;
   docClientWidth: number;
   emailScrollWidth: number;
@@ -211,6 +267,8 @@ type Probe = {
   active: boolean;
   ariaLabel: string | null;
   buttonText: string;
+  lines: string[];
+  text: string;
 };
 
 function httpJson(url: string, method: string) {
@@ -266,35 +324,73 @@ function successFixture(email: string) {
   </div>
   <pre id="probe"></pre>
   <script>
-    const email = document.querySelector('#thanks strong');
-    const button = document.querySelector('#thanks button');
-    const box = button.getBoundingClientRect();
-    const emailBox = email.getBoundingClientRect();
-    const outline = getComputedStyle(button);
-    const emailStyle = getComputedStyle(email);
-    const doc = document.documentElement;
-    document.getElementById('probe').textContent = JSON.stringify({
-      innerWidth: window.innerWidth,
-      docScrollWidth: doc.scrollWidth,
-      docClientWidth: doc.clientWidth,
-      emailScrollWidth: email.scrollWidth,
-      emailClientWidth: email.clientWidth,
-      emailHeight: emailBox.height,
-      emailLeft: emailBox.left,
-      emailRight: emailBox.right,
-      overflowWrap: emailStyle.overflowWrap,
-      color: emailStyle.color,
-      buttonWidth: box.width,
-      buttonHeight: box.height,
-      outlineWidth: outline.outlineWidth,
-      outlineStyle: outline.outlineStyle,
-      outlineColor: outline.outlineColor,
-      outline: outline.outline,
-      focusVisible: button.matches(':focus-visible'),
-      active: document.activeElement === button,
-      ariaLabel: button.getAttribute('aria-label'),
-      buttonText: button.textContent.trim(),
-    });
+    function emailLines(element) {
+      const range = document.createRange();
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const chars = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const text = node.textContent || '';
+        for (let i = 0; i < text.length; i += 1) {
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const rect = range.getClientRects()[0];
+          if (!rect) continue;
+          chars.push({ ch: text[i], top: rect.top });
+        }
+      }
+      const lines = [];
+      let line = '';
+      let top = null;
+      chars.forEach((item) => {
+        if (top !== null && Math.abs(item.top - top) > 4) {
+          lines.push(line);
+          line = item.ch;
+          top = item.top;
+        } else {
+          line += item.ch;
+          if (top === null) top = item.top;
+        }
+      });
+      if (line) lines.push(line);
+      return lines;
+    }
+    function writeProbe() {
+      const email = document.querySelector('#thanks strong');
+      const button = document.querySelector('#thanks button');
+      const box = button.getBoundingClientRect();
+      const emailBox = email.getBoundingClientRect();
+      const outline = getComputedStyle(button);
+      const emailStyle = getComputedStyle(email);
+      const doc = document.documentElement;
+      document.getElementById('probe').textContent = JSON.stringify({
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        docScrollWidth: doc.scrollWidth,
+        docClientWidth: doc.clientWidth,
+        emailScrollWidth: email.scrollWidth,
+        emailClientWidth: email.clientWidth,
+        emailHeight: emailBox.height,
+        emailLeft: emailBox.left,
+        emailRight: emailBox.right,
+        overflowWrap: emailStyle.overflowWrap,
+        color: emailStyle.color,
+        buttonWidth: box.width,
+        buttonHeight: box.height,
+        outlineWidth: outline.outlineWidth,
+        outlineStyle: outline.outlineStyle,
+        outlineColor: outline.outlineColor,
+        outline: outline.outline,
+        focusVisible: button.matches(':focus-visible'),
+        active: document.activeElement === button,
+        ariaLabel: button.getAttribute('aria-label'),
+        buttonText: button.textContent.trim(),
+        lines: emailLines(email),
+        text: email.textContent,
+      });
+    }
+    writeProbe();
+    window.__probe = writeProbe;
   </script>
 </body>
 </html>`;
@@ -383,7 +479,10 @@ function openDevtoolsSocket(wsUrl: string) {
  * Headless Chrome ignores --window-size in this environment (it stays 500px).
  * Device metrics go through DevTools so 320 and 1440 are the real viewports.
  */
-async function withChrome<T>(run: (measure: (url: string, width: number) => Promise<Probe>) => Promise<T>) {
+async function withChrome<T>(run: (session: {
+  measure: (url: string, width: number, height?: number) => Promise<Probe>;
+  open: (url: string, width: number, height?: number) => Promise<Probe>;
+}) => Promise<T>) {
   const chrome = spawn(CHROME!, [
     '--headless=new',
     '--disable-gpu',
@@ -391,7 +490,7 @@ async function withChrome<T>(run: (measure: (url: string, width: number) => Prom
     '--disable-dev-shm-usage',
     '--hide-scrollbars',
     '--force-device-scale-factor=1',
-    `--user-data-dir=/tmp/invoflow-waitlist-${process.pid}`,
+    `--user-data-dir=/tmp/invoflow-waitlist-${process.pid}-${Date.now()}`,
     '--remote-debugging-port=0',
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -426,24 +525,30 @@ async function withChrome<T>(run: (measure: (url: string, width: number) => Prom
   });
   await send('Page.enable');
   try {
-    return await run(async (url, width) => {
-      await send('Emulation.setDeviceMetricsOverride', {
-        width,
-        height: 900,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
-      await send('Page.navigate', { url: `${url}?w=${width}` });
+    const metrics = (width: number, height = 900) => send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const loadProbe = async (url: string, width: number, height = 900) => {
+      await metrics(width, height);
+      await send('Page.navigate', { url: `${url}?w=${width}&h=${height}` });
       for (let attempt = 0; attempt < 40; attempt += 1) {
         const evaluated = await send('Runtime.evaluate', {
           expression: `document.getElementById("probe") && location.search.includes("w=${width}") ? document.getElementById("probe").textContent : ""`,
           returnByValue: true,
         });
         const raw = evaluated.result?.result?.value;
-        if (!raw) {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          continue;
-        }
+        if (raw) return JSON.parse(raw) as Probe;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error(`no probe at ${width}px`);
+    };
+    return await run({
+      open: loadProbe,
+      measure: async (url, width, height = 900) => {
+      const rawProbe = await loadProbe(url, width, height);
         await send('Input.dispatchKeyEvent', {
           type: 'keyDown',
           key: 'Tab',
@@ -473,9 +578,8 @@ async function withChrome<T>(run: (measure: (url: string, width: number) => Prom
           })()`,
           returnByValue: true,
         });
-        return { ...JSON.parse(raw), ...JSON.parse(focused.result?.result?.value ?? '{}') } as Probe;
-      }
-      throw new Error(`no probe at ${width}px`);
+        return { ...rawProbe, ...JSON.parse(focused.result?.result?.value ?? '{}') } as Probe;
+      },
     });
   } finally {
     ws.close();
@@ -495,8 +599,10 @@ describe('waitlist success layout', () => {
         response.end(readFileSync(CSS_PATH));
         return;
       }
+      const path = (request.url ?? '/').split('?')[0];
+      const shown = path === '/sample' ? SAMPLE_EMAIL : LONG_EMAIL;
       response.setHeader('content-type', 'text/html; charset=utf-8');
-      response.end(successFixture(LONG_EMAIL));
+      response.end(successFixture(addressHtml(shown)));
     });
     await listen(server);
     const address = server.address();
@@ -504,7 +610,7 @@ describe('waitlist success layout', () => {
     const url = `http://127.0.0.1:${address.port}/`;
     const widths = [320, 360, 390, 414, 480, 640, 767, 768, 1023, 1024, 1280, 1440];
     try {
-      await withChrome(async (measure) => {
+      await withChrome(async ({ measure, open }) => {
       for (const width of widths) {
         const probe = await measure(url, width);
         expect(probe.innerWidth, `viewport ${width}`).toBe(width);
@@ -535,9 +641,59 @@ describe('waitlist success layout', () => {
         expect(probe.buttonText.startsWith('Corrigir o email')).toBe(true);
         if (width <= 480) expect(probe.emailHeight).toBeGreaterThan(40);
       }
+      const sweep: Array<[number, number]> = [];
+      for (let width = 320; width <= 1440; width += 8) sweep.push([width, 900]);
+      sweep.push([1366, 645]);
+      for (const [width, height] of sweep) {
+        const probe = await open(url, width, height);
+        expect(probe.innerWidth, `sweep ${width}`).toBe(width);
+        if (height === 645) expect(probe.innerHeight, `sweep ${width}`).toBe(645);
+        expect(probe.docScrollWidth - probe.docClientWidth, `scroll ${width}`).toBeLessThanOrEqual(1);
+        expect(probe.emailScrollWidth - probe.emailClientWidth, `email ${width}`).toBeLessThanOrEqual(1);
+        expect(probe.emailLeft, `email left ${width}`).toBeGreaterThanOrEqual(-1);
+        expect(probe.emailRight, `email right ${width}`).toBeLessThanOrEqual(probe.innerWidth + 1);
+        expect(probe.text, `text ${width}`).toBe(LONG_EMAIL);
+        expect(probe.overflowWrap).toBe('anywhere');
+      }
       });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  }, 120000);
+  }, 180000);
+
+  it.skipIf(!CHROME)('breaks maria.santos.contabilidade@gmail.com only beside . or @ at phone widths', async () => {
+    const server = createServer((request, response) => {
+      if (request.url?.startsWith('/demand.css')) {
+        response.setHeader('content-type', 'text/css');
+        response.end(readFileSync(CSS_PATH));
+        return;
+      }
+      response.setHeader('content-type', 'text/html; charset=utf-8');
+      response.end(successFixture(addressHtml(SAMPLE_EMAIL)));
+    });
+    await listen(server);
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('no port');
+    const url = `http://127.0.0.1:${address.port}/`;
+    try {
+      await withChrome(async ({ measure }) => {
+        for (const width of [320, 360, 390]) {
+          const probe = await measure(url, width);
+          expect(probe.text).toBe(SAMPLE_EMAIL);
+          expect(probe.lines.join('')).toBe(SAMPLE_EMAIL);
+          expect(probe.lines.length, `${width} ${JSON.stringify(probe.lines)}`).toBeGreaterThan(1);
+          probe.lines.slice(0, -1).forEach((line, index) => {
+            const next = probe.lines[index + 1];
+            const end = line.slice(-1);
+            const start = next.slice(0, 1);
+            const besideDotOrAt = end === '.' || end === '@' || start === '.' || start === '@';
+            expect(besideDotOrAt, `${width} broke as ${JSON.stringify(probe.lines)}`).toBe(true);
+          });
+          expect(probe.docScrollWidth - probe.docClientWidth).toBeLessThanOrEqual(1);
+        }
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 60000);
 });
