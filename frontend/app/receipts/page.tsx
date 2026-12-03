@@ -34,6 +34,7 @@ import {
 import { clsx } from 'clsx';
 import Link from 'next/link';
 import { ReceiptSlipIcon } from '@/components/icons/ReceiptSlipIcon';
+import { EFATURA_FIGURES_COPIED } from '@/lib/efaturaLink';
 
 // Map icon name strings to Lucide components
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -390,13 +391,19 @@ export default function ReceiptsPage() {
                 const clashAria = efaturaClash
                   ? `, e-Fatura por resolver: ${efaturaClash.message}`
                   : "";
+                const linkTag = !doc.efatura_link
+                  ? ''
+                  : doc.efatura_link.figures_copied
+                    ? EFATURA_FIGURES_COPIED
+                    : 'e-Fatura';
+                const linkNotice = linkTag ? `, ${linkTag}` : '';
 
                 return (
                   <li key={doc.id}>
                     <Link
                       href={`/receipts/${doc.id}`}
                       className="card p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors"
-                      aria-label={`${vendorName}, ${date}, ${amount}, ${catInfo.label}, Estado: ${statusInfo.label}${linkedAtAria}${reviewAria}${clashAria}`}
+                      aria-label={`${vendorName}, ${date}, ${amount}, ${catInfo.label}, Estado: ${statusInfo.label}${linkedAtAria}${linkNotice}${reviewAria}${clashAria}`}
                     >
                       {/* Category icon */}
                       <div
@@ -457,6 +464,11 @@ export default function ReceiptsPage() {
                             </span>
                           ) : null}
                         </div>
+                        {linkTag ? (
+                          <p className="mt-1 truncate text-xs text-amber-800" data-testid="efatura-link-tag">
+                            {linkTag}
+                          </p>
+                        ) : null}
                         {reviewNote ? (
                           <p className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1 text-xs text-amber-800">
                             <span className="flex-shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-medium">

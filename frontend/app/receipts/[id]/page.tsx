@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
@@ -9,6 +9,7 @@ import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERI
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { saveErrorMessage } from '@/lib/saveError';
+import { EFATURA_COPY_BUTTON, EFATURA_FIGURES_COPIED, efaturaLinkWarning } from '@/lib/efaturaLink';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
@@ -28,6 +29,7 @@ import {
   Loader2,
   X,
   Edit3,
+  Link2,
   Calendar,
   Building2,
   Receipt,
@@ -69,12 +71,14 @@ const AUDIT_ACTION_CONFIG: Record<string, { icon: React.ComponentType<{ classNam
   auto_categorize: { icon: Tag, label: 'Categoria atribuída automaticamente' },
   update: { icon: Edit3, label: 'Editado pelo utilizador' },
   delete: { icon: Trash2, label: 'Documento eliminado' },
+  efatura_copy: { icon: Link2, label: 'Valores copiados do e-Fatura' },
 };
 
 const AUDIT_SOURCE_BADGE: Record<string, { label: string; className: string }> = {
   ocr: { label: 'OCR', className: 'bg-blue-100 text-blue-700' },
   user: { label: 'Utilizador', className: 'bg-green-100 text-green-700' },
   system: { label: 'Sistema', className: 'bg-gray-100 text-gray-600' },
+  efatura: { label: 'e-Fatura', className: 'bg-amber-100 text-amber-800' },
 };
 
 /** Relative timestamp in Portuguese */
@@ -105,6 +109,9 @@ export default function ReceiptDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isCopying, setIsCopying] = useState(false);
+  const [confirmingCopy, setConfirmingCopy] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   /* Set before the first await, so a double tap sends one DELETE even before isDeleting re-renders */
@@ -119,6 +126,23 @@ export default function ReceiptDetailPage() {
       return;
     }
     setError(saveErrorMessage(err));
+  };
+  const copyEfatura = async () => {
+    if (!document?.efatura_link?.can_copy || isCopying || isEditing) return;
+    focusCopyButton.current = false;
+    focusConfirmList.current = false;
+    setIsCopying(true);
+    setError(null);
+    setConfirmingCopy(false);
+    try {
+      await api.copyEfaturaFigures(document.id);
+      setCopyStatus(EFATURA_FIGURES_COPIED);
+      focusCopyStatus.current = 2;
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setError(saveErrorMessage(err));
+      setIsCopying(false);
+    }
   };
   
   // Edit mode - only when user explicitly wants to edit
@@ -137,6 +161,13 @@ export default function ReceiptDetailPage() {
   const [acceptSeriesMismatch, setAcceptSeriesMismatch] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const loadSeq = useRef(0);
+  const documentRef = useRef<Document | null>(null);
+  const copyStatusRef = useRef<HTMLParagraphElement>(null);
+  const confirmListRef = useRef<HTMLUListElement>(null);
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
+  const focusCopyStatus = useRef(0);
+  const focusConfirmList = useRef(false);
+  const focusCopyButton = useRef(false);
   const actionBarRef = useRef<HTMLDivElement>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   /* width / height of the loaded file; a ratio for another file_url is ignored, so the frame stays 3/4 */
@@ -168,27 +199,39 @@ export default function ReceiptDetailPage() {
     setIsLoading(true);
     setError(null);
     setAuditTrail(null);
+    setIsCopying(false);
   }
+
+  // Keep the mounted receipt available to the reload effect without writing a ref during render.
+  useEffect(() => {
+    documentRef.current = document;
+  }, [document]);
 
   // Ignore a response that belongs to a previous id. A failed load leaves no receipt to confirm.
   useEffect(() => {
     const seq = ++loadSeq.current;
     const requestedId = routeId;
-    setDocument(null);
-    setIsEditing(false);
-    setConfirmType('unclassified');
-    setAcceptSeriesMismatch(false);
-    setEditData({
-      vendor_name: '',
-      document_date: '',
-      gross_amount: '',
-      vat_amount: '',
-      document_type: 'unclassified',
-      invoice_number: '',
-    });
-    setAuditTrail(null);
-    setIsLoading(true);
-    setError(null);
+    const keep = documentRef.current?.id === requestedId;
+    if (!keep) {
+      setDocument(null);
+      setIsEditing(false);
+      setConfirmType('unclassified');
+      setAcceptSeriesMismatch(false);
+      setEditData({
+        vendor_name: '',
+        document_date: '',
+        gross_amount: '',
+        vat_amount: '',
+        document_type: 'unclassified',
+        invoice_number: '',
+      });
+      setAuditTrail(null);
+      setCopyStatus('');
+      setConfirmingCopy(false);
+      setIsLoading(true);
+      setError(null);
+    }
+    setIsCopying(false);
 
     let cancelled = false;
     (async () => {
@@ -265,7 +308,35 @@ export default function ReceiptDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeId]);
+  }, [routeId, reloadKey]);
+
+  useEffect(() => {
+    if (focusCopyStatus.current <= 0 || !copyStatus) return;
+    focusCopyStatus.current -= 1;
+    copyStatusRef.current?.focus();
+  }, [copyStatus, document]);
+
+  const openCopyConfirm = () => {
+    focusConfirmList.current = true;
+    setConfirmingCopy(true);
+  };
+
+  const cancelCopyConfirm = () => {
+    focusCopyButton.current = true;
+    setConfirmingCopy(false);
+  };
+
+  useLayoutEffect(() => {
+    if (!confirmingCopy || !focusConfirmList.current) return;
+    focusConfirmList.current = false;
+    confirmListRef.current?.focus();
+  }, [confirmingCopy]);
+
+  useLayoutEffect(() => {
+    if (confirmingCopy || isEditing || !focusCopyButton.current) return;
+    focusCopyButton.current = false;
+    copyButtonRef.current?.focus();
+  }, [confirmingCopy, isEditing]);
 
   // Auto-detect VAT rate for display
   const getVatRateDisplay = useCallback(() => {
@@ -654,6 +725,99 @@ export default function ReceiptDetailPage() {
                 })}
               </div>
             )}
+
+            {document.efatura_link ? (
+              <div
+                className="space-y-2 rounded-xl border border-amber-700 bg-amber-50 p-4"
+                data-testid="efatura-link-notice"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-[var(--ff-warning)]" aria-hidden="true" />
+                  <p className="text-sm text-amber-900">
+                    {efaturaLinkWarning(document.efatura_link.outcome, document.efatura_link.figures_copied)}
+                  </p>
+                </div>
+                <p className="text-sm text-gray-700 [overflow-wrap:anywhere]">
+                  Referência do e-Fatura: <span translate="no">{document.efatura_link.source_key}</span>
+                </p>
+                <p
+                  ref={copyStatusRef}
+                  role="status"
+                  aria-atomic="true"
+                  tabIndex={-1}
+                  className="text-sm font-medium text-amber-900 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#1b4d3e]"
+                >
+                  {copyStatus}
+                </p>
+                {document.efatura_link.can_copy && !isEditing ? (
+                  confirmingCopy && document.efatura_link.candidate ? (
+                    <div
+                      className="space-y-2"
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Escape') return;
+                        event.preventDefault();
+                        cancelCopyConfirm();
+                      }}
+                    >
+                      <ul
+                        ref={confirmListRef}
+                        tabIndex={-1}
+                        className="space-y-1 text-sm text-amber-950 [overflow-wrap:anywhere] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#1b4d3e]"
+                      >
+                        {(
+                          [
+                            ['Fornecedor', document.vendor_name, document.efatura_link.candidate.vendor_name],
+                            ['N.º da fatura', document.invoice_number, document.efatura_link.candidate.invoice_number],
+                            ['Data', formatDate(document.document_date), formatDate(document.efatura_link.candidate.document_date)],
+                            ['Líquido', formatCurrency(document.net_amount), formatCurrency(document.efatura_link.candidate.net_amount)],
+                            ['IVA', formatCurrency(document.vat_amount), formatCurrency(document.efatura_link.candidate.vat_amount)],
+                            ['Total', formatCurrency(document.gross_amount), formatCurrency(document.efatura_link.candidate.gross_amount)],
+                            [
+                              'IVA',
+                              document.vat_rate ? `${parseFloat(document.vat_rate).toFixed(0)}%` : '—',
+                              document.efatura_link.candidate.vat_rate
+                                ? `${parseFloat(document.efatura_link.candidate.vat_rate).toFixed(0)}%`
+                                : '—',
+                            ],
+                          ] as const
+                        ).map(([label, current, next], index) => (
+                          <li key={`${label}-${index}`}>
+                            <span className="text-[var(--ff-text-muted)]">{label}: </span>
+                            {current || '—'} → {next || '—'}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-md lg:min-h-11"
+                          {...softDisabled(isCopying)}
+                          onClick={copyEfatura}
+                        >
+                          {isCopying ? 'A copiar…' : 'Confirmar'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-md lg:min-h-11"
+                          onClick={cancelCopyConfirm}
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      ref={copyButtonRef}
+                      type="button"
+                      className="btn-secondary btn-md lg:min-h-11"
+                      onClick={openCopyConfirm}
+                    >
+                      {EFATURA_COPY_BUTTON}
+                    </button>
+                  )
+                ) : null}
+              </div>
+            ) : null}
 
             {isEditing ? (
               /* ========== EDIT MODE ========== */

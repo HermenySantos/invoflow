@@ -11,6 +11,8 @@ would, and checks:
   do not wait for the pull.
 - N-3: a 40-tab retry storm on the locked account answers quickly, and
   another account's reads, saves and /health stay fast on a single worker.
+- N-3b: simultaneous arrivals do not all pass the waiter cap before any
+  application_name tag is visible. At most 3 sessions are tagged as waiters.
 - N-4: four workers hammering one account with pulls, matched saves and
   deletes never answer a 500. A lock clash is a 503 with PT-PT copy.
 """
@@ -256,6 +258,8 @@ def check_budget_and_storm(api: str, url: str) -> None:
             + ", ".join(f"{name} {seconds:.2f}s" for name, (_, seconds, _) in probes.items())
         )
 
+    check_simultaneous_waiters(url, owner.user_id)
+
 
 def _hammer_invoices():
     return [base._invoice(f"FT H/{n}", f"{n % 50 + 1}.23") for n in range(1, HAMMER_INVOICES + 1)]
@@ -375,6 +379,61 @@ def check_hammer(api: str, url: str) -> None:
     print(f"N-4 4-worker hammer: {dict(sorted(statuses.items()))}")
     print("N-4 slowest: " + ", ".join(f"{action} {seconds:.1f}s" for action, seconds in sorted(slowest.items())))
     assert not failures, failures[:10]
+
+
+def check_simultaneous_waiters(url: str, user_id: str) -> None:
+    """Arrivals that pass the cap together must not all become waiters (GIL-209)."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    from app.services.efatura import MAX_LOCK_WAITERS, AccountBusy, lock_account
+
+    engine = create_engine(url)
+    arrivals = MAX_LOCK_WAITERS + 3
+    prefix = f"ifl:{user_id}:w:%"
+
+    def waiting() -> int:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT pg_stat_clear_snapshot()"))
+            return conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE application_name LIKE :prefix"
+                ),
+                {"prefix": prefix},
+            ).scalar_one()
+
+    def arrive():
+        started = time.monotonic()
+        with Session(engine) as db:
+            try:
+                lock_account(db, user_id, wait_seconds=8)
+            except AccountBusy:
+                return "busy", time.monotonic() - started
+            db.rollback()
+            return "got-lock", time.monotonic() - started
+
+    with Hold(url, user_id, 15.0):
+        with ThreadPoolExecutor(max_workers=arrivals) as pool:
+            futures = [pool.submit(arrive) for _ in range(arrivals)]
+            peak = 0
+            for _ in range(15):
+                time.sleep(0.1)
+                peak = max(peak, waiting())
+            results = [future.result() for future in futures]
+    engine.dispose()
+
+    assert peak <= MAX_LOCK_WAITERS, f"{peak} waiters were tagged at once"
+    assert peak >= 1, "no waiter tag was visible; the cap was not observed"
+    assert all(kind == "busy" for kind, _ in results), results
+    slow = [item for item in results if item[1] >= 2]
+    fast = [item for item in results if item[1] < 2]
+    assert len(slow) <= MAX_LOCK_WAITERS, results
+    assert len(fast) >= arrivals - MAX_LOCK_WAITERS, results
+    print(
+        f"N-3b simultaneous waiters: peak {peak} tagged, "
+        f"{len(fast)} refused at once, {len(slow)} waited"
+    )
 
 
 def main() -> None:

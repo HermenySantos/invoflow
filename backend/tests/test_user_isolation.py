@@ -251,6 +251,13 @@ def _delete_document(client: TestClient, w: World) -> list[httpx.Response]:
     return responses
 
 
+@attack("POST", "/api/documents/{document_id}/efatura-copy")
+def _copy_efatura_figures(client: TestClient, w: World) -> list[httpx.Response]:
+    responses = [client.post(f"/api/documents/{i}/efatura-copy", headers=w.b) for i in w.doc_ids]
+    assert all(r.status_code in DENIED for r in responses)
+    return responses
+
+
 # ── IVA summary, projection, export ──
 
 

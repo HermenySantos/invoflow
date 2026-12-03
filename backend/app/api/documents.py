@@ -20,6 +20,7 @@ from app.core.security import get_current_user, CurrentUser
 from app.core.rate_limit import limiter, RATE_LIMITS
 from app.models.user import User
 from app.models.document import Document
+from app.models.audit_log import AuditLog
 from app.models.efatura import EfaturaLink
 from app.schemas.document import (
     DocumentCreate,
@@ -29,6 +30,8 @@ from app.schemas.document import (
     UploadUrlRequest,
     UploadUrlResponse,
     FieldConfidence,
+    EfaturaCopyCandidate,
+    EfaturaLinkNotice,
     EfaturaReview,
     LinkedAtPair,
     AMOUNT_MISMATCH_DETAIL,
@@ -57,6 +60,10 @@ from app.services.efatura import (
     identity_conflicts,
     is_pg_deadlock,
     is_scan,
+    CopyRefused,
+    copy_link_figures,
+    link_copy_candidate,
+    link_copy_still_matches,
     lock_account,
     renumbered_at_rows,
     review_receipt_id,
@@ -69,6 +76,16 @@ EDIT_BUSY_DETAIL = (
     "Está a decorrer uma importação do e-Fatura nesta conta. As alterações não foram "
     "guardadas; tente guardar novamente dentro de momentos."
 )
+COPY_NO_LINK = "Este recibo não tem um documento do e-Fatura ligado. Nada foi copiado."
+COPY_NO_DOCUMENT = "Este documento do e-Fatura não está ligado a um recibo. Nada foi copiado."
+COPY_HIDDEN = "O recibo está oculto. Os valores da AT não foram copiados."
+COPY_NO_TOTALS = "O documento do e-Fatura não tem totais. Nada foi copiado."
+COPY_DETAIL = {
+    "no_link": COPY_NO_LINK,
+    "no_document": COPY_NO_DOCUMENT,
+    "hidden": COPY_HIDDEN,
+    "no_totals": COPY_NO_TOTALS,
+}
 from app.services.processing import read_receipt
 from app.services.categorization import effective_deductible_pct
 from app.services.audit import (
@@ -202,6 +219,60 @@ def _scan_links(db: Session, document_ids: list[str]) -> list[EfaturaLink]:
         .order_by(desc(EfaturaLink.created_at), desc(EfaturaLink.id))
         .all()
     )
+
+
+def _efatura_link_notices(
+    db: Session, documents: list[Document]
+) -> dict[str, EfaturaLinkNotice]:
+    """The newest linked_existing or linked_hidden notice for each receipt.
+
+    The receipt's own amounts, supplier name and invoice number are not read
+    from the payload here.
+    """
+    by_id = {document.id: document for document in documents}
+    copied_ids = _efatura_copy_ids(db, list(by_id))
+    notices: dict[str, EfaturaLinkNotice] = {}
+    for link in _scan_links(db, list(by_id)):
+        if link.document_id in notices:
+            continue
+        document = by_id.get(link.document_id)
+        if document is None:
+            continue
+        payload = _json_object(link.payload_json) or {}
+        hidden = link.outcome == "linked_hidden" or document.deleted_at is not None
+        candidate_values = link_copy_candidate(payload)
+        matches = bool(candidate_values) and link_copy_still_matches(document, payload)
+        notices[document.id] = EfaturaLinkNotice(
+            source_key=link.source_key,
+            outcome=link.outcome,
+            warning=link.warning,
+            can_copy=(
+                link.outcome == "linked_existing"
+                and not hidden
+                and candidate_values is not None
+                and not matches
+            ),
+            figures_copied=document.id in copied_ids and matches,
+            candidate=EfaturaCopyCandidate(**candidate_values) if candidate_values else None,
+        )
+    return notices
+
+
+def _efatura_copy_ids(db: Session, document_ids: list[str]) -> set[str]:
+    """Documents that have at least one efatura_copy audit, in one query."""
+    if not document_ids:
+        return set()
+    rows = (
+        db.query(AuditLog.entity_id)
+        .filter(
+            AuditLog.entity_type == "document",
+            AuditLog.action == "efatura_copy",
+            AuditLog.entity_id.in_(document_ids),
+        )
+        .distinct()
+        .all()
+    )
+    return {row[0] for row in rows}
 
 
 def _linked_retype_refused(db: Session, document: Document, new_type: Optional[str]) -> bool:
@@ -375,6 +446,7 @@ def build_document_response(
     file_url: Optional[str] = None,
     db: Optional[Session] = None,
     linked_at_pair: Optional[LinkedAtPair] = None,
+    efatura_link: Optional[EfaturaLinkNotice] = None,
     efatura_review: Optional[EfaturaReview] = None,
     hold_warnings: Optional[list[dict]] = None,
 ) -> DocumentResponse:
@@ -385,6 +457,7 @@ def build_document_response(
     """
     if db is not None:
         linked_at_pair = _linked_at_pairs(db, [document.id]).get(document.id)
+        efatura_link = _efatura_link_notices(db, [document]).get(document.id)
         efatura_review = _efatura_reviews(db, [document]).get(document.id)
         hold_warnings = efatura_hold_warnings(db, document.user_id).get(document.id)
     field_confidence = parse_field_confidence(
@@ -435,6 +508,7 @@ def build_document_response(
         at_document_type=issued_type or getattr(document, "at_document_type", None),
         at_invoice_number=issued_number,
         linked_at_pair=linked_at_pair,
+        efatura_link=efatura_link,
         efatura_review=efatura_review,
         document_date=document.document_date,
         net_amount=document.net_amount,
@@ -657,6 +731,7 @@ def list_documents(
     
     # Generate URLs and response
     linked_pairs = _linked_at_pairs(db, [doc.id for doc in documents])
+    link_notices = _efatura_link_notices(db, documents)
     reviews = _efatura_reviews(db, documents)
     holds = efatura_hold_warnings(db, user.id) if documents else {}
     doc_responses = []
@@ -667,6 +742,7 @@ def list_documents(
                 doc,
                 file_url,
                 linked_at_pair=linked_pairs.get(doc.id),
+                efatura_link=link_notices.get(doc.id),
                 efatura_review=reviews.get(doc.id),
                 hold_warnings=holds.get(doc.id),
             )
@@ -707,6 +783,72 @@ def get_document(
             detail="Document not found",
         )
     
+    file_url = storage.get_download_url(document.storage_key)
+    return build_document_response(document, file_url, db)
+
+
+@router.post("/{document_id}/efatura-copy", response_model=DocumentResponse)
+@limiter.limit(RATE_LIMITS["write"])
+def copy_efatura_onto_receipt(
+    request: Request,
+    document_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Copy AT figures onto this receipt. Import does not do this."""
+    user = get_or_create_user(db, current_user)
+    storage = get_storage_service()
+    document = (
+        db.query(Document)
+        .filter(Document.id == document_id, Document.user_id == user.id)
+        .first()
+    )
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    try:
+        lock_account(db, user.id, wait_seconds=EDIT_LOCK_WAIT_SECONDS)
+        link = (
+            db.query(EfaturaLink)
+            .filter(
+                EfaturaLink.user_id == user.id,
+                EfaturaLink.document_id == document.id,
+                EfaturaLink.outcome.in_(("linked_existing", "linked_hidden")),
+            )
+            .order_by(desc(EfaturaLink.created_at), desc(EfaturaLink.id))
+            .first()
+        )
+        if link is None:
+            raise CopyRefused("no_link")
+        document = copy_link_figures(db, user_id=user.id, link=link)
+        db.commit()
+        db.refresh(document)
+    except CopyRefused as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=COPY_DETAIL[exc.reason],
+        ) from exc
+    except AccountBusy:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=EDIT_BUSY_DETAIL,
+            headers={"Retry-After": "10"},
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        retry = retryable_http_error(exc)
+        if retry is not None:
+            raise retry from exc
+        logger.error(f"Database error copying e-Fatura figures: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update document",
+        ) from exc
+
     file_url = storage.get_download_url(document.storage_key)
     return build_document_response(document, file_url, db)
 

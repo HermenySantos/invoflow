@@ -138,17 +138,21 @@ def validate_configuration() -> List[str]:
         warnings.append(tesseract_fallback_message("auto"))
     
     # e-Fatura pull is off by default. A configured endpoint with a missing
-    # sandbox secret warns and does not refuse to start.
+    # sandbox secret warns and does not refuse to start. Secrets are per
+    # taxpayer, in the environment, not a password column.
     if settings.efatura_pull_enabled and settings.efatura_endpoint.strip():
-        missing_efatura = [
-            name
-            for name, value in (
-                ("EFATURA_USERNAME", settings.efatura_username),
-                ("EFATURA_PASSWORD", settings.efatura_password),
-                ("EFATURA_AT_PUBLIC_KEY_PEM", settings.efatura_at_public_key_pem),
-            )
-            if not str(value).strip()
-        ]
+        from app.services.efatura import EFaturaConfigError, sandbox_credentials
+
+        missing_efatura = []
+        if not str(settings.efatura_at_public_key_pem).strip():
+            missing_efatura.append("EFATURA_AT_PUBLIC_KEY_PEM")
+        try:
+            secrets = sandbox_credentials(settings)
+        except EFaturaConfigError as exc:
+            warnings.append(str(exc))
+            secrets = {}
+        if not secrets:
+            missing_efatura.extend(["EFATURA_PASSWORD", "EFATURA_SANDBOX_SECRETS"])
         if missing_efatura:
             warnings.append(
                 "EFATURA_PULL_ENABLED is on and EFATURA_ENDPOINT is set, but "

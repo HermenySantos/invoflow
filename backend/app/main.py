@@ -23,7 +23,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.api import router as api_router
 from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, add_missing_nullable_columns, engine, get_db
-from app.core.db_errors import RETRY_AFTER_SECONDS, retryable
+from app.core.db_errors import RETRY_AFTER_SECONDS, RetryableDatabaseError, retryable
 from app.core.rate_limit import RATE_LIMITED_MESSAGE, RATE_LIMITS, limiter, retry_after_seconds
 from app.core.startup import get_environment_status, run_startup_checks
 from app.services.ocr import ocr_runtime_status, resolve_ocr_backend, tesseract_gap
@@ -176,6 +176,18 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
         code="DATABASE_INTEGRITY_ERROR",
         message="Database constraint violation",
         status_code=status.HTTP_409_CONFLICT,
+    )
+
+
+@app.exception_handler(RetryableDatabaseError)
+async def retryable_database_handler(request: Request, exc: RetryableDatabaseError):
+    """Same envelope as operational_error_handler, for a route that caught the error."""
+    logger.warning(f"Retryable database error ({exc.code}): {exc.detail}")
+    return create_error_response(
+        code=exc.code,
+        message=str(exc.detail),
+        status_code=exc.status_code,
+        headers={"Retry-After": RETRY_AFTER_SECONDS},
     )
 
 

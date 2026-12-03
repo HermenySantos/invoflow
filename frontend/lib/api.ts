@@ -169,6 +169,12 @@ class ApiClient {
     });
   }
 
+  async copyEfaturaFigures(id: string) {
+    return this.request<Document>(`/documents/${id}/efatura-copy`, {
+      method: 'POST',
+    });
+  }
+
   // Audit Trail
   async getDocumentAuditTrail(documentId: string): Promise<AuditTrailResponse> {
     return this.request<AuditTrailResponse>(`/audit/documents/${documentId}`);
@@ -345,6 +351,25 @@ export interface Document {
   linked_at_pair?: {
     document_type: string | null;
     invoice_number: string;
+  } | null;
+  /** Set when an e-Fatura import linked this receipt and left its figures in place. */
+  efatura_link?: {
+    source_key: string;
+    outcome: string;
+    warning?: string | null;
+    can_copy: boolean;
+    /** True while the receipt still shows the figures last copied from this link. */
+    figures_copied?: boolean;
+    /** What a copy would write. Absent when the payload has no totals. */
+    candidate?: {
+      vendor_name: string | null;
+      invoice_number: string | null;
+      document_date: string | null;
+      net_amount: string | null;
+      vat_amount: string | null;
+      gross_amount: string | null;
+      vat_rate: string | null;
+    } | null;
   } | null;
   /** Set while an e-Fatura row is held for review next to a receipt it may duplicate. */
   efatura_review?: {
