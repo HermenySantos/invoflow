@@ -288,6 +288,23 @@ describe('privacy notice', () => {
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it('names Resend on the waitlist confirmation and does not promise more mail', () => {
+    render(<PrivacyPage />);
+
+    expect(screen.getByText(/Resend — envia o email de confirmação da lista de espera/)).toBeInTheDocument();
+    expect(screen.getByText(/e Resend \(email de confirmação da lista de espera\) são empresas estabelecidas nos Estados Unidos/)).toBeInTheDocument();
+    expect(screen.getByText(/cláusulas contratuais-tipo/)).toBeInTheDocument();
+    expect(screen.getByText(/Depois de uma inscrição nova, enviamos um email de confirmação para esse endereço/)).toBeInTheDocument();
+    expect(screen.queryByText(/emails de confirmação/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+
+    expect(screen.getByText(/Resend — sends the waitlist confirmation email and receives the signup email address/)).toBeInTheDocument();
+    expect(screen.getByText(/and Resend \(waitlist confirmation email\) are companies established in the United States/)).toBeInTheDocument();
+    expect(screen.getByText(/standard contractual clauses/)).toBeInTheDocument();
+    expect(screen.getByText(/After a new signup, we send one confirmation email to that address/)).toBeInTheDocument();
+  });
+
   it('switches to the English notice', () => {
     render(<PrivacyPage />);
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));

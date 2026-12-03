@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './demand.css';
 import { parseRetryAfter } from '@/lib/rateLimit';
@@ -94,6 +94,47 @@ function readUtm() {
   };
 }
 
+/** Soft breaks only: after a local-part dot, before @, and before a domain dot. <wbr> is not copied. */
+export const WAITLIST_WBR = Symbol('wbr');
+
+export function waitlistAddressPieces(address: string): Array<string | typeof WAITLIST_WBR> {
+  const at = address.lastIndexOf('@');
+  const local = at === -1 ? address : address.slice(0, at);
+  const domain = at === -1 ? '' : address.slice(at + 1);
+  const pieces: Array<string | typeof WAITLIST_WBR> = [];
+  const push = (value: string) => {
+    if (!value) return;
+    const last = pieces[pieces.length - 1];
+    if (typeof last === 'string') pieces[pieces.length - 1] = last + value;
+    else pieces.push(value);
+  };
+  local.split('.').forEach((label, index) => {
+    if (index > 0) {
+      push('.');
+      pieces.push(WAITLIST_WBR);
+    }
+    push(label);
+  });
+  if (at !== -1) {
+    pieces.push(WAITLIST_WBR);
+    push('@');
+    domain.split('.').forEach((label, index) => {
+      if (index > 0) {
+        pieces.push(WAITLIST_WBR);
+        push('.');
+      }
+      push(label);
+    });
+  }
+  return pieces;
+}
+
+function WaitlistAddress({ address }: { address: string }) {
+  return waitlistAddressPieces(address).map((piece, index) => (
+    piece === WAITLIST_WBR ? <wbr key={index} /> : <Fragment key={index}>{piece}</Fragment>
+  ));
+}
+
 function emailProblem(value: string, t: Copy) {
   const trimmed = value.trim();
   if (!trimmed) return t.errorEmailEmpty;
@@ -128,14 +169,27 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
   const [errors, setErrors] = useState<{ email?: string; consent?: string; form?: string }>({});
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
+  const [submitted, setSubmitted] = useState('');
   const thanksRef = useRef<HTMLDivElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const selectOnReturn = useRef(false);
 
   useEffect(() => {
     setErrors({});
   }, [lang]);
 
   useEffect(() => {
-    if (done) thanksRef.current?.focus();
+    if (done) {
+      thanksRef.current?.focus();
+      return;
+    }
+    if (!selectOnReturn.current) return;
+    selectOnReturn.current = false;
+    const field = emailRef.current;
+    if (!field) return;
+    field.focus();
+    // type=email does not expose selectionStart. select() is what highlights the address.
+    field.select();
   }, [done]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -174,6 +228,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
         return;
       }
       setSending(false);
+      setSubmitted(emailValue.trim());
       setDone(true);
     } catch {
       setErrors({ form: t.errorSend });
@@ -181,11 +236,21 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
     }
   }
 
+  function correctEmail() {
+    setEmail(submitted);
+    selectOnReturn.current = true;
+    setDone(false);
+  }
+
   if (done) {
     return (
       <div className="thanks" id="thanks" tabIndex={-1} ref={thanksRef}>
         <h3 className="thanks__title">{t.thanksTitle}</h3>
         <p>{t.thanksBody}</p>
+        <strong className="thanks__email"><WaitlistAddress address={submitted} /></strong>
+        <button type="button" className="btn btn--quiet" onClick={correctEmail}>
+          <span>{t.correctEmail}</span>
+        </button>
       </div>
     );
   }
@@ -210,6 +275,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
           <input
             id="email"
             name="email"
+            ref={emailRef}
             type="email"
             autoComplete="email"
             inputMode="email"
