@@ -160,7 +160,6 @@ export default function ReceiptDetailPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const loadSeq = useRef(0);
   const documentRef = useRef<Document | null>(null);
-  documentRef.current = document;
   const copyStatusRef = useRef<HTMLParagraphElement>(null);
   const focusCopyStatus = useRef(0);
   const actionBarRef = useRef<HTMLDivElement>(null);
@@ -196,6 +195,11 @@ export default function ReceiptDetailPage() {
     setAuditTrail(null);
     setIsCopying(false);
   }
+
+  // Keep the mounted receipt available to the reload effect without writing a ref during render.
+  useEffect(() => {
+    documentRef.current = document;
+  }, [document]);
 
   // Ignore a response that belongs to a previous id. A failed load leaves no receipt to confirm.
   useEffect(() => {
