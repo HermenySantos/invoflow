@@ -47,6 +47,14 @@ app.dependency_overrides[get_db] = override_get_db
 
 
 @pytest.fixture(autouse=True)
+def waitlist_confirmation_off(monkeypatch):
+    """Signups do not call Resend unless a test sets a key on the settings object."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "resend_api_key", "")
+
+
+@pytest.fixture(autouse=True)
 def reset_rate_limits():
     """Buckets live in process memory; one test's requests must not count against the next."""
     limiter.reset()

@@ -18,6 +18,7 @@ def test_env_example_loads(tmp_path, monkeypatch):
     settings = Settings(_env_file=EXAMPLE)
     assert settings.app_env == "development"
     assert settings.auth_mock_mode is True
+    assert settings.resend_api_key == ""
 
 
 def test_debug_env_name_is_rejected(tmp_path):

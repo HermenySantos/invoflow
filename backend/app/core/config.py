@@ -114,6 +114,8 @@ class Settings(BaseSettings):
     # Public waitlist signup. Per client address, in this process's memory.
     # The address is not written on the signup row.
     rate_limit_waitlist: str = "5/hour"
+    # Waitlist confirmation (Resend). Empty skips the email; the signup is still stored.
+    resend_api_key: str = ""
 
     @model_validator(mode="after")
     def enable_mock_auth_only_when_asked(self):
