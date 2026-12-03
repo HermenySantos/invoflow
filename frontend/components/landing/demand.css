@@ -477,9 +477,11 @@ html.demand-page{-webkit-text-size-adjust:100%;scroll-padding-top:5.5rem}
 .demand .formset:disabled .consent input{cursor:not-allowed}
 .demand .formcard__fine{font-size:var(--fs-micro);color:var(--ink-3);text-align:center}
 .demand .honeypot{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-.demand .thanks{display:grid;gap:var(--s3);padding:var(--s4) 0;outline:none}
+.demand .thanks{display:grid;gap:var(--s3);padding:var(--s4) 0;outline:none;min-width:0}
 .demand .thanks__title{font:560 2.07rem/1.05 var(--serif)}
 .demand .thanks p{color:var(--ink-2)}
+.demand .thanks__email{display:block;min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+.demand .thanks .btn--quiet{justify-self:start;min-width:44px}
 /* the finished pack, fanned */
 .demand .fan{display:grid;gap:var(--s5);justify-items:center}
 .demand .fan__docs{position:relative;width:100%;max-width:520px;height:360px}

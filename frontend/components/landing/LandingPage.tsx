@@ -121,14 +121,27 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
   const [errors, setErrors] = useState<{ email?: string; consent?: string; form?: string }>({});
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
+  const [submitted, setSubmitted] = useState('');
   const thanksRef = useRef<HTMLDivElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const selectOnReturn = useRef(false);
 
   useEffect(() => {
     setErrors({});
   }, [lang]);
 
   useEffect(() => {
-    if (done) thanksRef.current?.focus();
+    if (done) {
+      thanksRef.current?.focus();
+      return;
+    }
+    if (!selectOnReturn.current) return;
+    selectOnReturn.current = false;
+    const field = emailRef.current;
+    if (!field) return;
+    field.focus();
+    // type=email does not expose selectionStart. select() is what highlights the address.
+    field.select();
   }, [done]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -167,6 +180,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
         return;
       }
       setSending(false);
+      setSubmitted(emailValue.trim());
       setDone(true);
     } catch {
       setErrors({ form: t.errorSend });
@@ -174,11 +188,21 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
     }
   }
 
+  function correctEmail() {
+    setEmail(submitted);
+    selectOnReturn.current = true;
+    setDone(false);
+  }
+
   if (done) {
     return (
       <div className="thanks" id="thanks" tabIndex={-1} ref={thanksRef}>
         <h3 className="thanks__title">{t.thanksTitle}</h3>
         <p>{t.thanksBody}</p>
+        <strong className="thanks__email">{submitted}</strong>
+        <button type="button" className="btn btn--quiet" onClick={correctEmail}>
+          <span>{t.correctEmail}</span>
+        </button>
       </div>
     );
   }
@@ -203,6 +227,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
           <input
             id="email"
             name="email"
+            ref={emailRef}
             type="email"
             autoComplete="email"
             inputMode="email"
