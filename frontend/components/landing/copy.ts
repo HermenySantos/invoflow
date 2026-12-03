@@ -132,7 +132,7 @@ export const landingCopy = {
     closedBody: 'Estamos a terminar os últimos testes ao formulário.',
     thanksTitle: 'Obrigado. Está na lista.',
     thanksBody: 'O seu email ficou na lista para novidades da Invoflow.',
-    correctEmail: 'Corrigir o email',
+    correctEmail: 'Usar outro email',
     footerLine:
       'Invoflow: estimativa de IVA e pack de faturas para o seu contabilista. Não é aconselhamento fiscal.',
     footerPrivacy: 'Privacidade',
@@ -290,7 +290,7 @@ export const landingCopy = {
     closedBody: "We're finishing the last tests on the form.",
     thanksTitle: "Thanks. You're on the list.",
     thanksBody: 'Your email is on the list for news about Invoflow.',
-    correctEmail: 'Correct the email',
+    correctEmail: 'Use a different email',
     footerLine: 'Invoflow: a VAT estimate and an invoice pack for your accountant. Not tax advice.',
     footerPrivacy: 'Privacy',
     tokEntity: 'Hermenegildo Santos · NIF 296556513',

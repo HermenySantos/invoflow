@@ -132,13 +132,13 @@ describe('waitlist success state', () => {
     expect(thanks?.textContent).not.toMatch(/envi[aá]mos|confirmação|substitu|removid|was sent|replaced|removed/i);
 
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
-    const english = screen.getByRole('button', { name: /^Correct the email/ });
-    expect((english.textContent ?? '').replace(/\s+/g, ' ').trim().startsWith('Correct the email')).toBe(true);
+    const english = screen.getByRole('button', { name: /^Use a different email/ });
+    expect((english.textContent ?? '').replace(/\s+/g, ' ').trim().startsWith('Use a different email')).toBe(true);
     expect(english).not.toHaveAttribute('aria-label');
     expect(document.querySelector('#thanks strong')?.textContent).toBe('ana@oficina.pt');
   });
 
-  it('restores the form from Corrigir o email with the address focused and selected', async () => {
+  it('restores the form from Usar outro email with the address focused and selected', async () => {
     succeed();
     const selected: HTMLInputElement[] = [];
     const original = HTMLInputElement.prototype.select;
@@ -149,9 +149,9 @@ describe('waitlist success state', () => {
     try {
       render(<LandingPage />);
       submit('  ana@oficina.pt  ');
-      const correct = await screen.findByRole('button', { name: /^Corrigir o email/ });
+      const correct = await screen.findByRole('button', { name: /^Usar outro email/ });
       const visible = (correct.textContent ?? '').replace(/\s+/g, ' ').trim();
-      expect(visible.startsWith('Corrigir o email')).toBe(true);
+      expect(visible.startsWith('Usar outro email')).toBe(true);
       expect(correct).not.toHaveAttribute('aria-label');
       expect(correct).toHaveAccessibleName(new RegExp(`^${visible.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
       expect(correct.className).toContain('btn--quiet');
@@ -179,7 +179,7 @@ describe('waitlist success state', () => {
     succeed();
     render(<LandingPage />);
     submit('ana@oficina.pt');
-    fireEvent.click(await screen.findByRole('button', { name: /^Corrigir o email/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Usar outro email/ }));
 
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'rita@oficina.pt' } });
     expect(screen.getByRole('checkbox')).toBeChecked();
@@ -314,7 +314,7 @@ function successFixture(email: string) {
               <h3 class="thanks__title">Obrigado. Está na lista.</h3>
               <p>O seu email ficou na lista para novidades da Invoflow.</p>
               <strong class="thanks__email">${email}</strong>
-              <button type="button" class="btn btn--quiet"><span>Corrigir o email</span></button>
+              <button type="button" class="btn btn--quiet"><span>Usar outro email</span></button>
             </div>
           </div>
           <figure class="fan"></figure>
@@ -638,7 +638,7 @@ describe('waitlist success layout', () => {
           active: true,
         });
         expect(probe.ariaLabel).toBeNull();
-        expect(probe.buttonText.startsWith('Corrigir o email')).toBe(true);
+        expect(probe.buttonText.startsWith('Usar outro email')).toBe(true);
         if (width <= 480) expect(probe.emailHeight).toBeGreaterThan(40);
       }
       const sweep: Array<[number, number]> = [];
