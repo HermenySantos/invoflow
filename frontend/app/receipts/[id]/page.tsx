@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
@@ -129,6 +129,8 @@ export default function ReceiptDetailPage() {
   };
   const copyEfatura = async () => {
     if (!document?.efatura_link?.can_copy || isCopying || isEditing) return;
+    focusCopyButton.current = false;
+    focusConfirmList.current = false;
     setIsCopying(true);
     setError(null);
     setConfirmingCopy(false);
@@ -161,7 +163,11 @@ export default function ReceiptDetailPage() {
   const loadSeq = useRef(0);
   const documentRef = useRef<Document | null>(null);
   const copyStatusRef = useRef<HTMLParagraphElement>(null);
+  const confirmListRef = useRef<HTMLUListElement>(null);
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
   const focusCopyStatus = useRef(0);
+  const focusConfirmList = useRef(false);
+  const focusCopyButton = useRef(false);
   const actionBarRef = useRef<HTMLDivElement>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   /* width / height of the loaded file; a ratio for another file_url is ignored, so the frame stays 3/4 */
@@ -309,6 +315,28 @@ export default function ReceiptDetailPage() {
     focusCopyStatus.current -= 1;
     copyStatusRef.current?.focus();
   }, [copyStatus, document]);
+
+  const openCopyConfirm = () => {
+    focusConfirmList.current = true;
+    setConfirmingCopy(true);
+  };
+
+  const cancelCopyConfirm = () => {
+    focusCopyButton.current = true;
+    setConfirmingCopy(false);
+  };
+
+  useLayoutEffect(() => {
+    if (!confirmingCopy || !focusConfirmList.current) return;
+    focusConfirmList.current = false;
+    confirmListRef.current?.focus();
+  }, [confirmingCopy]);
+
+  useLayoutEffect(() => {
+    if (confirmingCopy || isEditing || !focusCopyButton.current) return;
+    focusCopyButton.current = false;
+    copyButtonRef.current?.focus();
+  }, [confirmingCopy, isEditing]);
 
   // Auto-detect VAT rate for display
   const getVatRateDisplay = useCallback(() => {
@@ -723,8 +751,19 @@ export default function ReceiptDetailPage() {
                 </p>
                 {document.efatura_link.can_copy && !isEditing ? (
                   confirmingCopy && document.efatura_link.candidate ? (
-                    <div className="space-y-2">
-                      <ul className="space-y-1 text-sm text-amber-950">
+                    <div
+                      className="space-y-2"
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Escape') return;
+                        event.preventDefault();
+                        cancelCopyConfirm();
+                      }}
+                    >
+                      <ul
+                        ref={confirmListRef}
+                        tabIndex={-1}
+                        className="space-y-1 text-sm text-amber-950 [overflow-wrap:anywhere] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#1b4d3e]"
+                      >
                         {(
                           [
                             ['Fornecedor', document.vendor_name, document.efatura_link.candidate.vendor_name],
@@ -759,8 +798,8 @@ export default function ReceiptDetailPage() {
                         </button>
                         <button
                           type="button"
-                          className="btn-secondary btn-md"
-                          onClick={() => setConfirmingCopy(false)}
+                          className="btn-secondary btn-md lg:min-h-11"
+                          onClick={cancelCopyConfirm}
                         >
                           Cancelar
                         </button>
@@ -768,9 +807,10 @@ export default function ReceiptDetailPage() {
                     </div>
                   ) : (
                     <button
+                      ref={copyButtonRef}
                       type="button"
                       className="btn-secondary btn-md lg:min-h-11"
-                      onClick={() => setConfirmingCopy(true)}
+                      onClick={openCopyConfirm}
                     >
                       {EFATURA_COPY_BUTTON}
                     </button>

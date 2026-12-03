@@ -170,9 +170,20 @@ describe('e-Fatura link on the receipt', () => {
     expect(noticeBefore).toHaveTextContent('Photo Shop → Continente');
     expect(noticeBefore).toHaveTextContent('6%');
     expect(screen.getByText(/6%/)).toBeInTheDocument();
+    const confirmList = noticeBefore.querySelector('ul');
+    expect(confirmList).not.toBeNull();
+    expect(document.activeElement).toBe(confirmList);
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(copyEfaturaFigures).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: EFATURA_COPY_BUTTON }));
+
+    fireEvent.click(screen.getByRole('button', { name: EFATURA_COPY_BUTTON }));
+    const confirmListAgain = screen.getByTestId('efatura-link-notice').querySelector('ul');
+    expect(document.activeElement).toBe(confirmListAgain);
+    fireEvent.keyDown(confirmListAgain as HTMLElement, { key: 'Escape' });
+    expect(copyEfaturaFigures).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: EFATURA_COPY_BUTTON }));
 
     fireEvent.click(screen.getByRole('button', { name: EFATURA_COPY_BUTTON }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
@@ -183,7 +194,10 @@ describe('e-Fatura link on the receipt', () => {
     expect(notice).not.toHaveTextContent('A importação não copiou');
     expect(screen.queryByRole('button', { name: EFATURA_COPY_BUTTON })).not.toBeInTheDocument();
     await waitFor(() => {
+      const status = notice.querySelector('[role="status"]');
       expect(document.activeElement).not.toBe(document.body);
+      expect(status).not.toBeNull();
+      expect(document.activeElement).toBe(status);
       expect(document.activeElement).toHaveTextContent(EFATURA_FIGURES_COPIED);
     });
     await waitFor(() => expect(screen.getByText(/N\.º FT A\/123/)).toBeInTheDocument());
