@@ -7,10 +7,14 @@ export const EFATURA_COPY_REFUSED = [
   'O documento do e-Fatura não tem totais. Nada foi copiado.',
 ] as const;
 
-export function efaturaLinkWarning(outcome: string): string {
+/** Same label as the receipt history entry for action efatura_copy. */
+export const EFATURA_FIGURES_COPIED = 'Valores copiados do e-Fatura';
+
+export function efaturaLinkWarning(outcome: string, figuresCopied = false): string {
   if (outcome === 'linked_hidden') {
     return 'Este recibo está ligado a um documento do e-Fatura e continua oculto. A importação não o restaurou nem copiou os valores, o nome do fornecedor ou o número da fatura da AT.';
   }
+  if (figuresCopied) return EFATURA_FIGURES_COPIED;
   return 'Este recibo está ligado a um documento do e-Fatura. A importação não copiou os valores, o nome do fornecedor nem o número da fatura da AT.';
 }
 

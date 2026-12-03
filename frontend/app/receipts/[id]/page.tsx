@@ -9,7 +9,7 @@ import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERI
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { saveErrorMessage } from '@/lib/saveError';
-import { EFATURA_COPY_BUTTON, efaturaLinkWarning } from '@/lib/efaturaLink';
+import { EFATURA_COPY_BUTTON, EFATURA_FIGURES_COPIED, efaturaLinkWarning } from '@/lib/efaturaLink';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
@@ -110,6 +110,8 @@ export default function ReceiptDetailPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
+  const [confirmingCopy, setConfirmingCopy] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   /* Set before the first await, so a double tap sends one DELETE even before isDeleting re-renders */
@@ -126,11 +128,14 @@ export default function ReceiptDetailPage() {
     setError(saveErrorMessage(err));
   };
   const copyEfatura = async () => {
-    if (!document?.efatura_link?.can_copy || isCopying) return;
+    if (!document?.efatura_link?.can_copy || isCopying || isEditing) return;
     setIsCopying(true);
     setError(null);
+    setConfirmingCopy(false);
     try {
       await api.copyEfaturaFigures(document.id);
+      setCopyStatus(EFATURA_FIGURES_COPIED);
+      focusCopyStatus.current = 2;
       setReloadKey((key) => key + 1);
     } catch (err) {
       setError(saveErrorMessage(err));
@@ -154,6 +159,10 @@ export default function ReceiptDetailPage() {
   const [acceptSeriesMismatch, setAcceptSeriesMismatch] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const loadSeq = useRef(0);
+  const documentRef = useRef<Document | null>(null);
+  documentRef.current = document;
+  const copyStatusRef = useRef<HTMLParagraphElement>(null);
+  const focusCopyStatus = useRef(0);
   const actionBarRef = useRef<HTMLDivElement>(null);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   /* width / height of the loaded file; a ratio for another file_url is ignored, so the frame stays 3/4 */
@@ -192,22 +201,27 @@ export default function ReceiptDetailPage() {
   useEffect(() => {
     const seq = ++loadSeq.current;
     const requestedId = routeId;
-    setDocument(null);
-    setIsEditing(false);
-    setConfirmType('unclassified');
-    setAcceptSeriesMismatch(false);
-    setEditData({
-      vendor_name: '',
-      document_date: '',
-      gross_amount: '',
-      vat_amount: '',
-      document_type: 'unclassified',
-      invoice_number: '',
-    });
-    setAuditTrail(null);
+    const keep = documentRef.current?.id === requestedId;
+    if (!keep) {
+      setDocument(null);
+      setIsEditing(false);
+      setConfirmType('unclassified');
+      setAcceptSeriesMismatch(false);
+      setEditData({
+        vendor_name: '',
+        document_date: '',
+        gross_amount: '',
+        vat_amount: '',
+        document_type: 'unclassified',
+        invoice_number: '',
+      });
+      setAuditTrail(null);
+      setCopyStatus('');
+      setConfirmingCopy(false);
+      setIsLoading(true);
+      setError(null);
+    }
     setIsCopying(false);
-    setIsLoading(true);
-    setError(null);
 
     let cancelled = false;
     (async () => {
@@ -284,7 +298,13 @@ export default function ReceiptDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeId]);
+  }, [routeId, reloadKey]);
+
+  useEffect(() => {
+    if (focusCopyStatus.current <= 0 || !copyStatus) return;
+    focusCopyStatus.current -= 1;
+    copyStatusRef.current?.focus();
+  }, [copyStatus, document]);
 
   // Auto-detect VAT rate for display
   const getVatRateDisplay = useCallback(() => {
@@ -675,20 +695,82 @@ export default function ReceiptDetailPage() {
             )}
 
             {document.efatura_link ? (
-              <div className="card space-y-2 p-4" data-testid="efatura-link-notice">
-                <p className="text-sm text-amber-900">{efaturaLinkWarning(document.efatura_link.outcome)}</p>
-                <p className="break-all text-sm text-gray-700">
-                  Referência do e-Fatura: {document.efatura_link.source_key}
+              <div
+                className="space-y-2 rounded-xl border border-amber-700 bg-amber-50 p-4"
+                data-testid="efatura-link-notice"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-[var(--ff-warning)]" aria-hidden="true" />
+                  <p className="text-sm text-amber-900">
+                    {efaturaLinkWarning(document.efatura_link.outcome, document.efatura_link.figures_copied)}
+                  </p>
+                </div>
+                <p className="text-sm text-gray-700 [overflow-wrap:anywhere]">
+                  Referência do e-Fatura: <span translate="no">{document.efatura_link.source_key}</span>
                 </p>
-                {document.efatura_link.can_copy ? (
-                  <button
-                    type="button"
-                    className="btn-secondary btn-md"
-                    {...softDisabled(isCopying)}
-                    onClick={copyEfatura}
-                  >
-                    {isCopying ? 'A copiar…' : EFATURA_COPY_BUTTON}
-                  </button>
+                <p
+                  ref={copyStatusRef}
+                  role="status"
+                  aria-atomic="true"
+                  tabIndex={-1}
+                  className="text-sm font-medium text-amber-900 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#1b4d3e]"
+                >
+                  {copyStatus}
+                </p>
+                {document.efatura_link.can_copy && !isEditing ? (
+                  confirmingCopy && document.efatura_link.candidate ? (
+                    <div className="space-y-2">
+                      <ul className="space-y-1 text-sm text-amber-950">
+                        {(
+                          [
+                            ['Fornecedor', document.vendor_name, document.efatura_link.candidate.vendor_name],
+                            ['N.º da fatura', document.invoice_number, document.efatura_link.candidate.invoice_number],
+                            ['Data', formatDate(document.document_date), formatDate(document.efatura_link.candidate.document_date)],
+                            ['Líquido', formatCurrency(document.net_amount), formatCurrency(document.efatura_link.candidate.net_amount)],
+                            ['IVA', formatCurrency(document.vat_amount), formatCurrency(document.efatura_link.candidate.vat_amount)],
+                            ['Total', formatCurrency(document.gross_amount), formatCurrency(document.efatura_link.candidate.gross_amount)],
+                            [
+                              'IVA',
+                              document.vat_rate ? `${parseFloat(document.vat_rate).toFixed(0)}%` : '—',
+                              document.efatura_link.candidate.vat_rate
+                                ? `${parseFloat(document.efatura_link.candidate.vat_rate).toFixed(0)}%`
+                                : '—',
+                            ],
+                          ] as const
+                        ).map(([label, current, next], index) => (
+                          <li key={`${label}-${index}`}>
+                            <span className="text-[var(--ff-text-muted)]">{label}: </span>
+                            {current || '—'} → {next || '—'}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-md lg:min-h-11"
+                          {...softDisabled(isCopying)}
+                          onClick={copyEfatura}
+                        >
+                          {isCopying ? 'A copiar…' : 'Confirmar'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-md"
+                          onClick={() => setConfirmingCopy(false)}
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-md lg:min-h-11"
+                      onClick={() => setConfirmingCopy(true)}
+                    >
+                      {EFATURA_COPY_BUTTON}
+                    </button>
+                  )
                 ) : null}
               </div>
             ) : null}

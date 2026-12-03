@@ -399,6 +399,18 @@ class LinkedAtPair(BaseModel):
     invoice_number: str
 
 
+class EfaturaCopyCandidate(BaseModel):
+    """Figures a copy of this link would write. Not stored on the receipt."""
+
+    vendor_name: Optional[str] = None
+    invoice_number: Optional[str] = None
+    document_date: Optional[date] = None
+    net_amount: Optional[Decimal] = None
+    vat_amount: Optional[Decimal] = None
+    gross_amount: Optional[Decimal] = None
+    vat_rate: Optional[Decimal] = None
+
+
 class EfaturaLinkNotice(BaseModel):
     """A consultation linked to this receipt. Amounts stay on the receipt until the user copies them."""
 
@@ -406,6 +418,9 @@ class EfaturaLinkNotice(BaseModel):
     outcome: str
     warning: Optional[str] = None
     can_copy: bool = False
+    # True only while an efatura_copy audit exists and the receipt still holds those figures.
+    figures_copied: bool = False
+    candidate: Optional[EfaturaCopyCandidate] = None
 
 
 class EfaturaReview(BaseModel):

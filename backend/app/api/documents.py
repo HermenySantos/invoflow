@@ -20,6 +20,7 @@ from app.core.security import get_current_user, CurrentUser
 from app.core.rate_limit import limiter, RATE_LIMITS
 from app.models.user import User
 from app.models.document import Document
+from app.models.audit_log import AuditLog
 from app.models.efatura import EfaturaLink
 from app.schemas.document import (
     DocumentCreate,
@@ -29,6 +30,7 @@ from app.schemas.document import (
     UploadUrlRequest,
     UploadUrlResponse,
     FieldConfidence,
+    EfaturaCopyCandidate,
     EfaturaLinkNotice,
     EfaturaReview,
     LinkedAtPair,
@@ -60,8 +62,9 @@ from app.services.efatura import (
     is_scan,
     CopyRefused,
     copy_link_figures,
+    link_copy_candidate,
+    link_copy_still_matches,
     lock_account,
-    payload_has_copyable_totals,
     renumbered_at_rows,
     review_receipt_id,
     unplaced_invoices,
@@ -227,6 +230,7 @@ def _efatura_link_notices(
     from the payload here.
     """
     by_id = {document.id: document for document in documents}
+    copied_ids = _efatura_copy_ids(db, list(by_id))
     notices: dict[str, EfaturaLinkNotice] = {}
     for link in _scan_links(db, list(by_id)):
         if link.document_id in notices:
@@ -236,6 +240,8 @@ def _efatura_link_notices(
             continue
         payload = _json_object(link.payload_json) or {}
         hidden = link.outcome == "linked_hidden" or document.deleted_at is not None
+        candidate_values = link_copy_candidate(payload)
+        matches = bool(candidate_values) and link_copy_still_matches(document, payload)
         notices[document.id] = EfaturaLinkNotice(
             source_key=link.source_key,
             outcome=link.outcome,
@@ -243,10 +249,30 @@ def _efatura_link_notices(
             can_copy=(
                 link.outcome == "linked_existing"
                 and not hidden
-                and payload_has_copyable_totals(payload)
+                and candidate_values is not None
+                and not matches
             ),
+            figures_copied=document.id in copied_ids and matches,
+            candidate=EfaturaCopyCandidate(**candidate_values) if candidate_values else None,
         )
     return notices
+
+
+def _efatura_copy_ids(db: Session, document_ids: list[str]) -> set[str]:
+    """Documents that have at least one efatura_copy audit, in one query."""
+    if not document_ids:
+        return set()
+    rows = (
+        db.query(AuditLog.entity_id)
+        .filter(
+            AuditLog.entity_type == "document",
+            AuditLog.action == "efatura_copy",
+            AuditLog.entity_id.in_(document_ids),
+        )
+        .distinct()
+        .all()
+    )
+    return {row[0] for row in rows}
 
 
 def _linked_retype_refused(db: Session, document: Document, new_type: Optional[str]) -> bool:

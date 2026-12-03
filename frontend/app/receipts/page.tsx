@@ -34,7 +34,7 @@ import {
 import { clsx } from 'clsx';
 import Link from 'next/link';
 import { ReceiptSlipIcon } from '@/components/icons/ReceiptSlipIcon';
-import { efaturaLinkWarning } from '@/lib/efaturaLink';
+import { EFATURA_FIGURES_COPIED } from '@/lib/efaturaLink';
 
 // Map icon name strings to Lucide components
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -391,9 +391,12 @@ export default function ReceiptsPage() {
                 const clashAria = efaturaClash
                   ? `, e-Fatura por resolver: ${efaturaClash.message}`
                   : "";
-                const linkNotice = doc.efatura_link
-                  ? `, ${efaturaLinkWarning(doc.efatura_link.outcome)} Referência do e-Fatura: ${doc.efatura_link.source_key}`
-                  : "";
+                const linkTag = !doc.efatura_link
+                  ? ''
+                  : doc.efatura_link.figures_copied
+                    ? EFATURA_FIGURES_COPIED
+                    : 'e-Fatura';
+                const linkNotice = linkTag ? `, ${linkTag}` : '';
 
                 return (
                   <li key={doc.id}>
@@ -461,10 +464,9 @@ export default function ReceiptsPage() {
                             </span>
                           ) : null}
                         </div>
-                        {doc.efatura_link ? (
-                          <p className="mt-1 break-all text-xs text-amber-800" data-testid="efatura-link-notice">
-                            {efaturaLinkWarning(doc.efatura_link.outcome)}{' '}
-                            Referência do e-Fatura: {doc.efatura_link.source_key}
+                        {linkTag ? (
+                          <p className="mt-1 truncate text-xs text-amber-800" data-testid="efatura-link-tag">
+                            {linkTag}
                           </p>
                         ) : null}
                         {reviewNote ? (

@@ -358,6 +358,18 @@ export interface Document {
     outcome: string;
     warning?: string | null;
     can_copy: boolean;
+    /** True while the receipt still shows the figures last copied from this link. */
+    figures_copied?: boolean;
+    /** What a copy would write. Absent when the payload has no totals. */
+    candidate?: {
+      vendor_name: string | null;
+      invoice_number: string | null;
+      document_date: string | null;
+      net_amount: string | null;
+      vat_amount: string | null;
+      gross_amount: string | null;
+      vat_rate: string | null;
+    } | null;
   } | null;
   /** Set while an e-Fatura row is held for review next to a receipt it may duplicate. */
   efatura_review?: {

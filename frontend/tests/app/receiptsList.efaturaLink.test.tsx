@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
-import { efaturaLinkWarning } from '@/lib/efaturaLink';
+import { EFATURA_FIGURES_COPIED, efaturaLinkWarning } from '@/lib/efaturaLink';
 import type { Document, DocumentListResponse } from '@/lib/api';
 
 vi.mock('@/lib/api', () => ({
@@ -93,13 +93,65 @@ describe('receipts list e-Fatura link notice', () => {
     );
 
     const linked = await screen.findByRole('link', { name: /Photo Shop/ });
-    expect(linked).toHaveTextContent(efaturaLinkWarning('linked_existing'));
-    expect(linked).toHaveTextContent('atcud:JF8K2M9X-1');
+    expect(linked).toHaveTextContent('e-Fatura');
+    expect(linked).not.toHaveTextContent(efaturaLinkWarning('linked_existing'));
+    expect(linked).not.toHaveTextContent(EFATURA_FIGURES_COPIED);
+    expect(linked).not.toHaveTextContent('atcud:JF8K2M9X-1');
+    expect(linked).toHaveAccessibleName(/, e-Fatura$/);
     expect(linked).toHaveTextContent('Photo Shop');
     expect(linked).not.toHaveTextContent('Continente');
 
     const plain = screen.getByRole('link', { name: /Oficina do Bairro/ });
     expect(plain).not.toHaveTextContent('atcud:');
     expect(plain).not.toHaveTextContent(efaturaLinkWarning('linked_existing'));
+  });
+
+  it('says the figures were copied while they still match, and the import sentence after an edit', async () => {
+    const body: DocumentListResponse = {
+      documents: [
+        receipt({
+          id: 'doc-copied',
+          vendor_name: 'Padaria Seis',
+          efatura_link: {
+            source_key: 'atcud:RATE-6',
+            outcome: 'linked_existing',
+            warning: 'Linked to an existing receipt without copying e-Fatura figures.',
+            can_copy: true,
+            figures_copied: true,
+          },
+        }),
+        receipt({
+          id: 'doc-edited',
+          vendor_name: 'Nome corrigido',
+          efatura_link: {
+            source_key: 'atcud:RATE-6',
+            outcome: 'linked_existing',
+            warning: 'Linked to an existing receipt without copying e-Fatura figures.',
+            can_copy: true,
+            figures_copied: false,
+          },
+        }),
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+      has_more: false,
+    };
+    vi.mocked(api.getDocuments).mockResolvedValue(body);
+    render(
+      <AuthProvider>
+        <ReceiptsPage />
+      </AuthProvider>,
+    );
+
+    const copied = await screen.findByRole('link', { name: /Padaria Seis/ });
+    expect(copied).toHaveTextContent(EFATURA_FIGURES_COPIED);
+    expect(copied).not.toHaveTextContent('A importação não copiou');
+    expect(copied).not.toHaveTextContent('atcud:RATE-6');
+
+    const edited = screen.getByRole('link', { name: /Nome corrigido/ });
+    expect(edited).toHaveTextContent('e-Fatura');
+    expect(edited).not.toHaveTextContent('A importação não copiou');
+    expect(edited).not.toHaveTextContent(EFATURA_FIGURES_COPIED);
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
-import { EFATURA_COPY_BUTTON, efaturaLinkWarning } from '@/lib/efaturaLink';
+import { EFATURA_COPY_BUTTON, EFATURA_FIGURES_COPIED, efaturaLinkWarning } from '@/lib/efaturaLink';
 import type { Document } from '@/lib/api';
 import { getUseParamsMock } from '../navigationState';
 
@@ -69,6 +69,15 @@ const linked = receipt({
     outcome: 'linked_existing',
     warning: 'Linked to an existing receipt without copying e-Fatura figures.',
     can_copy: true,
+    candidate: {
+      vendor_name: 'Continente',
+      invoice_number: 'FT A/123',
+      document_date: '2026-01-20',
+      net_amount: '10.00',
+      vat_amount: '2.30',
+      gross_amount: '12.30',
+      vat_rate: '6.00',
+    },
   },
 });
 
@@ -100,6 +109,7 @@ describe('e-Fatura link on the receipt', () => {
     expect(screen.getByText(/N\.º ft a\/123/)).toBeInTheDocument();
     const notice = screen.getByTestId('efatura-link-notice');
     expect(notice).toHaveTextContent(efaturaLinkWarning('linked_existing'));
+    expect(notice).not.toHaveTextContent(EFATURA_FIGURES_COPIED);
     expect(notice).toHaveTextContent(SOURCE_KEY);
     expect(notice).not.toHaveTextContent('Continente');
     expect(notice).not.toHaveTextContent('12,30');
@@ -145,6 +155,8 @@ describe('e-Fatura link on the receipt', () => {
           net_amount: '10.00',
           vat_amount: '2.30',
           gross_amount: '12.30',
+          vat_rate: '6.00',
+          efatura_link: { ...linked.efatura_link!, figures_copied: true, can_copy: false },
         }),
       );
       return receipt();
@@ -152,8 +164,51 @@ describe('e-Fatura link on the receipt', () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: EFATURA_COPY_BUTTON }));
-    expect(await screen.findByText('Continente')).toBeInTheDocument();
+    expect(copyEfaturaFigures).not.toHaveBeenCalled();
+    const noticeBefore = screen.getByTestId('efatura-link-notice');
+    expect(noticeBefore).toHaveTextContent('Fornecedor:');
+    expect(noticeBefore).toHaveTextContent('Photo Shop → Continente');
+    expect(noticeBefore).toHaveTextContent('6%');
+    expect(screen.getByText(/6%/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(copyEfaturaFigures).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: EFATURA_COPY_BUTTON }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(copyEfaturaFigures).toHaveBeenCalledTimes(1);
     expect(copyEfaturaFigures).toHaveBeenCalledWith('doc-linked');
+    const notice = await screen.findByTestId('efatura-link-notice');
+    expect(notice).toHaveTextContent(EFATURA_FIGURES_COPIED);
+    expect(notice).not.toHaveTextContent('A importação não copiou');
+    expect(screen.queryByRole('button', { name: EFATURA_COPY_BUTTON })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toHaveTextContent(EFATURA_FIGURES_COPIED);
+    });
     await waitFor(() => expect(screen.getByText(/N\.º FT A\/123/)).toBeInTheDocument());
+  });
+
+  it('returns to the import sentence after a later edit, and keeps the copy button', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(
+      receipt({
+        efatura_link: { ...linked.efatura_link!, figures_copied: false },
+      }),
+    );
+    renderPage();
+
+    const notice = await screen.findByTestId('efatura-link-notice');
+    expect(notice).toHaveTextContent('A importação não copiou');
+    expect(notice).not.toHaveTextContent(EFATURA_FIGURES_COPIED);
+    expect(screen.getByRole('button', { name: EFATURA_COPY_BUTTON })).toBeEnabled();
+  });
+
+  it('hides the copy button while the receipt is being edited', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(linked);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar dados' }));
+    expect(screen.queryByRole('button', { name: EFATURA_COPY_BUTTON })).not.toBeInTheDocument();
+    expect(copyEfaturaFigures).not.toHaveBeenCalled();
   });
 });

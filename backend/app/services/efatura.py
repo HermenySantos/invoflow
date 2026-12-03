@@ -2093,11 +2093,67 @@ def _audit_money(value: object) -> Optional[str]:
     return format(Decimal(str(value)).quantize(_CENT), "f")
 
 
-def copy_link_figures(db: Session, *, user_id: str, link: EfaturaLink) -> Document:
-    """Copy issuer name, number, date, net, VAT and gross from this link onto its receipt.
+def link_copy_candidate(payload: dict) -> Optional[dict]:
+    """The figures ``copy_link_figures`` would write, or None when it would refuse."""
+    try:
+        invoice = _parse_invoice(payload)
+    except (KeyError, TypeError, ValueError):
+        return None
+    totals = _copyable_totals(invoice)
+    if totals is None:
+        return None
+    net, vat, gross = totals
+    return {
+        "vendor_name": invoice.issuer_name,
+        "invoice_number": invoice.invoice_number,
+        "document_date": invoice.issue_date,
+        "net_amount": net,
+        "vat_amount": vat,
+        "gross_amount": gross,
+        "vat_rate": _single_vat_rate(invoice),
+    }
 
+
+def link_copy_still_matches(document: Document, payload: dict) -> bool:
+    """True when the receipt still holds exactly what a copy of this payload would write.
+
+    Money and the VAT rate compare as cents. A missing single rate matches only
+    a cleared ``vat_rate``. Dates compare as dates.
+    """
+    try:
+        invoice = _parse_invoice(payload)
+    except (KeyError, TypeError, ValueError):
+        return False
+    totals = _copyable_totals(invoice)
+    if totals is None:
+        return False
+    net, vat, gross = totals
+
+    def as_date(value: object) -> Optional[date]:
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        return None
+
+    return (
+        document.vendor_name == invoice.issuer_name
+        and document.invoice_number == invoice.invoice_number
+        and as_date(document.document_date) == invoice.issue_date
+        and _audit_money(document.net_amount) == _audit_money(net)
+        and _audit_money(document.vat_amount) == _audit_money(vat)
+        and _audit_money(document.gross_amount) == _audit_money(gross)
+        and _audit_money(document.vat_rate) == _audit_money(_single_vat_rate(invoice))
+    )
+
+
+def copy_link_figures(db: Session, *, user_id: str, link: EfaturaLink) -> Document:
+    """Copy issuer name, number, date, net, VAT, gross and the single VAT rate.
+
+    The rate is the percentage of the one taxed IVA line, or None when that
+    rate cannot be derived, which clears a rate already on the receipt.
     Refuses when the link has no document, the document is hidden, or the
-    payload has no totals. Does not copy the supplier NIF or any other field.
+    payload has no totals. Does not copy the supplier NIF.
     Writes an audit row with source ``efatura`` and the previous values.
     ``import_purchases`` does not call this.
     """
@@ -2129,13 +2185,16 @@ def copy_link_figures(db: Session, *, user_id: str, link: EfaturaLink) -> Docume
         "net_amount": _audit_money(document.net_amount),
         "vat_amount": _audit_money(document.vat_amount),
         "gross_amount": _audit_money(document.gross_amount),
+        "vat_rate": _audit_money(document.vat_rate),
     }
+    rate = _single_vat_rate(invoice)
     document.vendor_name = invoice.issuer_name
     document.invoice_number = invoice.invoice_number
     document.document_date = invoice.issue_date
     document.net_amount = net
     document.vat_amount = vat
     document.gross_amount = gross
+    document.vat_rate = rate
     after = {
         "vendor_name": document.vendor_name,
         "invoice_number": document.invoice_number,
@@ -2143,6 +2202,7 @@ def copy_link_figures(db: Session, *, user_id: str, link: EfaturaLink) -> Docume
         "net_amount": _audit_money(net),
         "vat_amount": _audit_money(vat),
         "gross_amount": _audit_money(gross),
+        "vat_rate": _audit_money(rate),
     }
     log_event(
         db,

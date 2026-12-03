@@ -1,8 +1,10 @@
 """GIL-134 and GIL-135. Show a linked e-Fatura document, and copy its figures only when asked."""
 
 import inspect
+import io
 import json
 import uuid
+import zipfile
 
 import pytest
 from datetime import date, datetime
@@ -107,6 +109,7 @@ def test_import_does_not_copy_and_the_receipt_shows_the_link(client: TestClient,
     assert notice["source_key"] == SOURCE_KEY
     assert "without copying" in notice["warning"]
     assert notice["can_copy"] is True
+    assert notice["figures_copied"] is False
     assert "Continente" not in json.dumps(body["vendor_name"])
 
     listed = client.get("/api/documents", headers=_headers(user))
@@ -162,6 +165,9 @@ def test_copy_writes_the_figures_and_an_efatura_audit(client: TestClient, db: Se
     assert changes["gross_amount"]["old"] == "99.99"
     assert changes["net_amount"]["old"] == "80.00"
     assert changes["vat_amount"]["old"] == "1.00"
+    assert changes["vat_rate"] == {"old": "23.00", "new": "23.00"}
+    assert body["efatura_link"]["figures_copied"] is True
+    assert body["efatura_link"]["can_copy"] is False
 
 
 def test_copy_does_not_replace_the_supplier_nif(client: TestClient, db: Session):
@@ -270,3 +276,132 @@ def test_copy_refuses_a_link_with_no_document(db: Session):
     with pytest.raises(CopyRefused) as caught:
         copy_link_figures(db, user_id=user.id, link=link)
     assert caught.value.reason == "no_document"
+
+
+def _rate_line(percentage: str, taxable: str, tax: str) -> VatLine:
+    return VatLine(
+        tax_type="IVA",
+        region="PT",
+        tax_code="NOR",
+        percentage=Decimal(percentage),
+        taxable=Decimal(taxable),
+        tax=Decimal(tax),
+        exemption_code=None,
+    )
+
+
+def test_copy_replaces_a_stale_vat_rate_and_the_export(client: TestClient, db: Session):
+    user = _user(db)
+    photo = _photo(db, user)
+    photo.document_type = "FT"
+    db.commit()
+    assert photo.vat_rate == Decimal("23.00")
+    _link(
+        db,
+        user,
+        photo,
+        outcome="linked_existing",
+        source_key="atcud:RATE-6",
+        invoice=_invoice(
+            invoice_number="FT RED/6",
+            issue_date=date(2026, 1, 20),
+            issuer_name="Padaria Seis",
+            lines=(_rate_line("6.00", "10.00", "0.60"),),
+            tax_payable=Decimal("0.60"),
+            net_total=Decimal("10.00"),
+            gross_total=Decimal("10.60"),
+        ),
+        warning="Linked to an existing receipt without copying e-Fatura figures.",
+    )
+
+    response = client.post(f"/api/documents/{photo.id}/efatura-copy", headers=_headers(user))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert _money(body["net_amount"]) == Decimal("10.00")
+    assert _money(body["vat_amount"]) == Decimal("0.60")
+    assert _money(body["gross_amount"]) == Decimal("10.60")
+    assert _money(body["vat_rate"]) == Decimal("6.00")
+    assert body["efatura_link"]["figures_copied"] is True
+    changes = json.loads(
+        db.query(AuditLog)
+        .filter(AuditLog.entity_id == photo.id, AuditLog.action == "efatura_copy")
+        .one()
+        .changes_json
+    )
+    assert changes["vat_rate"] == {"old": "23.00", "new": "6.00"}
+
+    export = client.get(
+        "/api/export",
+        params={"period_type": "quarter", "year": 2026, "quarter": 1},
+        headers=_headers(user),
+    )
+    assert export.status_code == 200, export.text
+    csv_text = zipfile.ZipFile(io.BytesIO(export.content)).read("summary.csv").decode("utf-8-sig")
+    assert "10,00;0,60;10,60;6,00" in csv_text
+    assert "10,00;0,60;10,60;23,00" not in csv_text
+
+
+def test_copy_clears_vat_rate_when_the_invoice_has_no_single_rate(client: TestClient, db: Session):
+    user = _user(db)
+    photo = _photo(db, user)
+    _link(
+        db,
+        user,
+        photo,
+        outcome="linked_existing",
+        source_key="atcud:TWO-RATES",
+        invoice=_invoice(
+            lines=(
+                _rate_line("23.00", "100.00", "23.00"),
+                _rate_line("6.00", "50.00", "3.00"),
+            ),
+            tax_payable=Decimal("26.00"),
+            net_total=Decimal("150.00"),
+            gross_total=Decimal("176.00"),
+        ),
+        warning="Linked to an existing receipt without copying e-Fatura figures.",
+    )
+
+    response = client.post(f"/api/documents/{photo.id}/efatura-copy", headers=_headers(user))
+    assert response.status_code == 200, response.text
+    assert response.json()["vat_rate"] is None
+    db.expire_all()
+    assert db.get(type(photo), photo.id).vat_rate is None
+    changes = json.loads(
+        db.query(AuditLog)
+        .filter(AuditLog.entity_id == photo.id, AuditLog.action == "efatura_copy")
+        .one()
+        .changes_json
+    )
+    assert changes["vat_rate"] == {"old": "23.00", "new": None}
+
+
+def test_figures_copied_returns_to_false_after_a_later_edit(client: TestClient, db: Session):
+    user = _user(db)
+    photo = _photo(db, user)
+    import_purchases(db, user_id=user.id, taxpayer_nif=TAXPAYER, invoices=_fixture())
+    db.commit()
+    headers = _headers(user)
+
+    before = client.get(f"/api/documents/{photo.id}", headers=headers).json()
+    assert before["efatura_link"]["figures_copied"] is False
+    assert before["efatura_link"]["can_copy"] is True
+
+    copied = client.post(f"/api/documents/{photo.id}/efatura-copy", headers=headers)
+    assert copied.status_code == 200, copied.text
+    assert copied.json()["efatura_link"]["figures_copied"] is True
+    assert copied.json()["efatura_link"]["can_copy"] is False
+
+    edited = client.patch(
+        f"/api/documents/{photo.id}",
+        headers=headers,
+        json={"vendor_name": "Nome corrigido"},
+    )
+    assert edited.status_code == 200, edited.text
+    notice = edited.json()["efatura_link"]
+    assert notice["figures_copied"] is False
+    assert notice["can_copy"] is True
+    listed = client.get("/api/documents", headers=headers).json()
+    row = next(item for item in listed["documents"] if item["id"] == photo.id)
+    assert row["efatura_link"]["figures_copied"] is False
+    assert row["efatura_link"]["can_copy"] is True
