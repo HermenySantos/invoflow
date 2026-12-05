@@ -9,7 +9,7 @@ from decimal import Decimal
 import logging
 import random
 from typing import Optional, Dict, Any
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
@@ -48,7 +48,13 @@ from app.schemas.document import (
     series_override_allowed,
 )
 from app.services.pt_qr import parse_invoice_qr
-from app.services.storage import MAX_FILE_SIZE, PRESIGN_PUT_SECONDS, get_storage_service
+from app.services.storage import (
+    PRESIGN_PUT_SECONDS,
+    StoredObjectTooLarge,
+    file_exceeds_cap,
+    file_too_large_detail,
+    get_storage_service,
+)
 from app.services.efatura import (
     EDIT_LOCK_WAIT_SECONDS,
     MATCHED_FIELDS,
@@ -70,6 +76,7 @@ from app.services.efatura import (
     unplaced_invoices,
 )
 
+FILE_SIZE_MISMATCH_DETAIL = "File size does not match the uploaded object"
 EFATURA_NOT_IMPORTED = "efatura_not_imported"
 EFATURA_IDENTITY_CONFLICT = "efatura_identity_conflict"
 EDIT_BUSY_DETAIL = (
@@ -634,9 +641,18 @@ async def get_upload_url(
             status_code=status.HTTP_410_GONE,
             detail="A sua conta foi eliminada.",
         )
+    if file_exceeds_cap(upload_request.file_size):
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=file_too_large_detail(),
+        )
     storage = get_storage_service()
     storage_key = storage.generate_storage_key(current_user.user_id, upload_request.filename)
-    upload_url = storage.get_upload_url(storage_key, upload_request.content_type)
+    upload_url = storage.get_upload_url(
+        storage_key,
+        upload_request.content_type,
+        content_length=upload_request.file_size,
+    )
     
     return UploadUrlResponse(
         upload_url=upload_url,
@@ -645,29 +661,9 @@ async def get_upload_url(
     )
 
 
-@router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
-@limiter.limit(RATE_LIMITS["upload"])
-def create_document(
-    request: Request,
-    doc_create: DocumentCreate,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_current_user),
-):
-    """
-    Create a document record and trigger OCR processing.
-    Call this after successfully uploading the file.
-    """
-    # Validate file size
-    if doc_create.file_size and doc_create.file_size > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File size exceeds maximum allowed size of {MAX_FILE_SIZE // (1024 * 1024)}MB",
-        )
-
+def _storage_key_error(storage_key: str, clerk_id: str) -> Optional[HTTPException]:
     # A key that walks out of the user's folder is rejected before the prefix
     # check, because "user/../other" still starts with "user/".
-    storage_key = doc_create.storage_key
     if (
         not storage_key
         or "\x00" in storage_key
@@ -675,21 +671,106 @@ def create_document(
         or storage_key.startswith("/")
         or any(part == ".." for part in storage_key.split("/"))
     ):
-        raise HTTPException(
+        return HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid storage key",
         )
-
-    # Upload keys are issued under the user's own folder; anything else is another user's file.
-    if not storage_key.startswith(f"{current_user.user_id}/"):
-        raise HTTPException(
+    if not storage_key.startswith(f"{clerk_id}/"):
+        return HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Storage key does not belong to the current user",
         )
+    return None
+
+
+def _live_document(db: Session, user_id: str, storage_key: str) -> Optional[Document]:
+    return (
+        db.query(Document)
+        .filter(
+            Document.user_id == user_id,
+            Document.storage_key == storage_key,
+            Document.deleted_at.is_(None),
+        )
+        .order_by(Document.created_at.asc())
+        .first()
+    )
+
+
+def _reject_stored_size(storage, storage_key: str, actual: int, declared: Optional[int]) -> None:
+    """413 when the object is over the cap, 400 when the client lied about the size."""
+    if file_exceeds_cap(actual):
+        storage.delete_file(storage_key)
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=file_too_large_detail(),
+        )
+    if declared is not None and declared != actual:
+        storage.delete_file(storage_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=FILE_SIZE_MISMATCH_DETAIL,
+        )
+
+
+@router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit(RATE_LIMITS["upload"])
+def create_document(
+    request: Request,
+    doc_create: DocumentCreate,
+    background_tasks: BackgroundTasks,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Create a document record and trigger OCR processing.
+    Call this after successfully uploading the file.
+    Confirming the same key again returns the existing row.
+    """
+    storage_key = doc_create.storage_key
+    key_error = _storage_key_error(storage_key, current_user.user_id)
+    declared = doc_create.file_size
+    # Declared size is checked before the key so an oversized claim still answers 413.
+    if declared is not None and file_exceeds_cap(declared):
+        if key_error is None:
+            get_storage_service().delete_file(storage_key)
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=file_too_large_detail(),
+        )
+    if key_error is not None:
+        raise key_error
 
     user = get_or_create_user(db, current_user)
+    existing = _live_document(db, user.id, storage_key)
     storage = get_storage_service()
-    stored = storage.get_file(storage_key)
+    if existing is not None:
+        response.status_code = status.HTTP_200_OK
+        return build_document_response(existing, storage.get_download_url(existing.storage_key), db)
+
+    try:
+        actual = storage.content_length(storage_key)
+    except Exception as exc:
+        logger.exception("Could not check the uploaded file %s", storage_key)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not check the uploaded file",
+        ) from exc
+    if actual is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Uploaded file was not found",
+        )
+    _reject_stored_size(storage, storage_key, actual, declared)
+
+    try:
+        stored = storage.get_file(storage_key)
+    except StoredObjectTooLarge:
+        storage.delete_file(storage_key)
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=file_too_large_detail(),
+        )
     if stored is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -701,6 +782,12 @@ def create_document(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail=UNSUPPORTED_TYPE_DETAIL,
         )
+    if file_exceeds_cap(len(prepared)):
+        storage.delete_file(storage_key)
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=file_too_large_detail(),
+        )
     if prepared != stored:
         storage.replace_file(storage_key, prepared)
 
@@ -710,7 +797,7 @@ def create_document(
             storage_key=doc_create.storage_key,
             original_filename=doc_create.original_filename,
             mime_type=doc_create.mime_type,
-            file_size=doc_create.file_size,
+            file_size=len(prepared),
             status="processing",
         )
         db.add(document)
@@ -718,6 +805,17 @@ def create_document(
         log_document_create(db, document_id=document.id, user_id=user.id)
         db.commit()
         db.refresh(document)
+    except IntegrityError:
+        db.rollback()
+        raced = _live_document(db, user.id, storage_key)
+        if raced is not None:
+            response.status_code = status.HTTP_200_OK
+            return build_document_response(raced, storage.get_download_url(raced.storage_key), db)
+        logger.exception("Database integrity error creating document")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create document",
+        )
     except SQLAlchemyError as e:
         db.rollback()
         retry = retryable_http_error(e)
@@ -732,8 +830,7 @@ def create_document(
     # OCR runs after the response; the receipt shows "A processar" until then.
     background_tasks.add_task(read_receipt, session_factory(request), document.id)
 
-    file_url = storage.get_download_url(document.storage_key)
-    return build_document_response(document, file_url, db)
+    return build_document_response(document, storage.get_download_url(document.storage_key), db)
 
 
 @router.get("", response_model=DocumentListResponse)

@@ -43,7 +43,7 @@ def _scan(db: Session, user: User) -> Document:
     document = Document(
         user_id=user.id,
         status="ready",
-        storage_key=f"{user.clerk_id}/scan.jpg",
+        storage_key=f"{user.clerk_id}/{uuid.uuid4().hex}_scan.jpg",
         original_filename="scan.jpg",
         mime_type="image/jpeg",
         vendor_name="Continente",

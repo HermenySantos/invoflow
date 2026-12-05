@@ -41,7 +41,7 @@ class TestFieldConfidenceParsing:
                 "storage_key": f"{user_id}/test-confidence.jpg",
                 "original_filename": "test-confidence.jpg",
                 "mime_type": "image/jpeg",
-                "file_size": 1024,
+                "file_size": 4,
             },
             headers=headers,
         )

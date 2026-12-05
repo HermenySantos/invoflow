@@ -21,7 +21,7 @@ from app.models.document import Document
 from app.models.user import User
 from app.models.vat_sales import VatSalesEntry
 from app.services.export import _RECEIPT_EXTENSIONS, _csv_amount, _csv_text
-from app.services.storage import get_storage_service
+from app.services.storage import StoredObjectTooLarge, get_storage_service
 
 README = """Invoflow — exportação dos seus dados
 
@@ -121,7 +121,10 @@ class AccountExportService:
         key = doc.storage_key or ""
         if not key.startswith(f"{user.clerk_id}/") or any(part == ".." for part in key.split("/")):
             return None
-        return self.storage.get_file(key)
+        try:
+            return self.storage.get_file(key)
+        except StoredObjectTooLarge:
+            return None
 
     @staticmethod
     def _file_entry(doc: Document) -> str:

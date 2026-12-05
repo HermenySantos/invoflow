@@ -144,7 +144,7 @@ def test_routes_have_separate_buckets(client: TestClient, small_limits):
         ("delete", "/api/documents/{id}", None),
         ("post", "/api/vat-sales", vat_body()),
         ("delete", "/api/vat-sales/{id}", None),
-        ("post", "/api/documents/upload-url", {"filename": "r.jpg", "content_type": "image/jpeg"}),
+        ("post", "/api/documents/upload-url", {"filename": "r.jpg", "content_type": "image/jpeg", "file_size": 4}),
         ("get", "/api/export", None),
     ],
 )

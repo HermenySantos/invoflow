@@ -79,7 +79,7 @@ class TestAuthentication:
         upload_response = client.post(
             "/api/documents/upload-url",
             headers=headers,
-            json={"filename": "test.jpg", "content_type": "image/jpeg"},
+            json={"filename": "test.jpg", "content_type": "image/jpeg", "file_size": 4},
         )
         assert upload_response.status_code == 200
         storage_key = upload_response.json()["storage_key"]

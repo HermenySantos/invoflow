@@ -23,6 +23,8 @@ const RATE_LIMITED_BODY = (s: number) => ({ detail: BACKEND_DETAIL(s), error: { 
 describe('rateLimitWait', () => {
   it('reads Retry-After first', () => {
     expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(10), retryAfter: 42 })).toBe(42);
+    expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(1), retryAfter: 1.1 })).toBe(2);
+    expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(5), retryAfter: 0 })).toBe(5);
   });
 
   it('keeps Retry-After 61 as a 61s lock while the sentence says 2 minutos', () => {
@@ -146,6 +148,12 @@ describe('API client failures carry {status, message, retryAfter}', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(429, RATE_LIMITED_BODY(20), { 'Retry-After': '20' })));
     const file = new File(['x'], 'recibo.jpg', { type: 'image/jpeg' });
     await expect(api.uploadFile(file)).rejects.toMatchObject({ status: 429, retryAfter: 20 });
+    const init = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(init.body as string)).toEqual({
+      filename: 'recibo.jpg',
+      content_type: 'image/jpeg',
+      file_size: file.size,
+    });
   });
 
   it('uploadFile throws the 429 from the file PUT step', async () => {
@@ -157,6 +165,10 @@ describe('API client failures carry {status, message, retryAfter}', () => {
     const file = new File(['x'], 'recibo.jpg', { type: 'image/jpeg' });
     const err = await api.uploadFile(file).catch((e) => e);
     expect(err).toEqual({ status: 429, message: BACKEND_DETAIL(9), retryAfter: 9 });
+    const put = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(put.method).toBe('PUT');
+    expect(put.body).toBe(file);
+    expect(put.headers).toEqual({ 'Content-Type': 'image/jpeg' });
   });
 
   it('request() adds retryAfter to its errors', async () => {

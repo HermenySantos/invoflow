@@ -216,7 +216,7 @@ def test_deleted_token_cannot_ask_for_an_upload_url(client: TestClient):
     assert client.delete("/api/account", headers=headers).status_code == 204
     upload = client.post(
         "/api/documents/upload-url",
-        json={"filename": "novo.jpg", "content_type": "image/jpeg"},
+        json={"filename": "novo.jpg", "content_type": "image/jpeg", "file_size": 4},
         headers=headers,
     )
     assert upload.status_code == 410
@@ -227,7 +227,7 @@ def test_a_signed_upload_from_before_the_erase_is_refused(client: TestClient):
     headers = _headers("put-gone")
     issued = client.post(
         "/api/documents/upload-url",
-        json={"filename": "tarde.jpg", "content_type": "image/jpeg"},
+        json={"filename": "tarde.jpg", "content_type": "image/jpeg", "file_size": 5},
         headers=headers,
     )
     assert issued.status_code == 200

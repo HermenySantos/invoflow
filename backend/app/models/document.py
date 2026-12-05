@@ -89,6 +89,15 @@ class Document(Base):
             postgresql_where=sql_text("deleted_at IS NULL"),
             sqlite_where=sql_text("deleted_at IS NULL"),
         ),
+        # One live receipt per uploaded object. A hidden row may share the key.
+        Index(
+            "uq_documents_user_storage_key",
+            "user_id",
+            "storage_key",
+            unique=True,
+            postgresql_where=sql_text("deleted_at IS NULL"),
+            sqlite_where=sql_text("deleted_at IS NULL"),
+        ),
     )
 
     # Relationships

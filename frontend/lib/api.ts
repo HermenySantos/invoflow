@@ -96,14 +96,14 @@ class ApiClient {
   }
 
   // Documents
-  async getUploadUrl(filename: string, contentType: string) {
+  async getUploadUrl(filename: string, contentType: string, fileSize: number) {
     return this.request<{
       upload_url: string;
       storage_key: string;
       expires_in: number;
     }>('/documents/upload-url', {
       method: 'POST',
-      body: JSON.stringify({ filename, content_type: contentType }),
+      body: JSON.stringify({ filename, content_type: contentType, file_size: fileSize }),
     });
   }
 
@@ -277,10 +277,12 @@ class ApiClient {
 
   // File upload helper
   async uploadFile(file: File): Promise<Document> {
-    // Step 1: Get presigned upload URL
+    // Step 1: Get presigned upload URL. The URL signs Content-Length to file.size.
+    // The browser sets that header from the File; script cannot set it.
     const { upload_url, storage_key } = await this.getUploadUrl(
       file.name,
-      file.type
+      file.type,
+      file.size
     );
 
     // Step 2: Upload file to storage (or mock endpoint)

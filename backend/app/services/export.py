@@ -19,7 +19,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from sqlalchemy.orm import Session
 
 from app.models.document import Document
-from app.services.storage import get_storage_service
+from app.services.storage import StoredObjectTooLarge, get_storage_service
 from app.services.categorization import (
     get_expense_category_label,
     get_irs_sector_label,
@@ -144,7 +144,10 @@ class ExportService:
     
     def _get_file_content(self, storage_key: str) -> Optional[bytes]:
         """Get file content from storage (local files in mock mode, R2 otherwise)."""
-        return self.storage.get_file(storage_key)
+        try:
+            return self.storage.get_file(storage_key)
+        except StoredObjectTooLarge:
+            return None
     
     def _safe_filename(self, name: str) -> str:
         """Convert string to safe filename."""
