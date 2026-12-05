@@ -187,11 +187,35 @@ SKIP_VENDOR = re.compile(
     r"http|email|rua|av\.|avenida|pt-|portugal)\b",
     re.IGNORECASE,
 )
+# Test banners and disclaimers are not the merchant, even when they are the first line.
+_DISCLAIMER_LINE = re.compile(
+    r"(?i)(?:\bteste\b|n[aã]o\s+[eé]\s+(?:uma?\s+)?(?:fatura|factura|recibo)|"
+    r"\bdisclaimer\b|fict[ií]ci|sem\s+valor|documento\s+de\s+teste|n[aã]o\s+[eé]\s+real)"
+)
+# Case-sensitive whole words. These mark a chosen line as certain. They never
+# override the first valid line.
+_COMPANY_SUFFIX = re.compile(
+    r"(?<![\wÀ-ÿ])(?:Lda\.|Lda|S\.A\.|Unipessoal|SA)(?![\wÀ-ÿ])"
+)
+# A postcode, a city on its own, a phone, capital, an operator, the customer
+# or a price line is not the merchant.
+_NOT_MERCHANT = re.compile(
+    r"(?i)^(?:telefone\b|tel\b|tlm\b|capital\s+social\b|operador\b|caixa\b|"
+    r"cliente\b|adquirente\b|pre[cç]os?\b)"
+)
+_POSTCODE_LINE = re.compile(r"^\d{4}-\d{3}\b")
+_CITY_ONLY = re.compile(
+    r"(?i)^(?:lisboa|porto|braga|coimbra|faro|aveiro|set[uú]bal|leiria|viseu|"
+    r"guarda|beja|[eé]vora)\.?$"
+)
 
 
 @dataclass
 class ExtractedFields:
     vendor_name: Optional[str] = None
+    # True when the name is only the first plausible line, with no company
+    # suffix and no NIF beside it. Confidence is capped in that case.
+    vendor_low_certainty: bool = False
     vendor_nif: Optional[str] = None
     invoice_number: Optional[str] = None
     document_date: Optional[date] = None
@@ -262,6 +286,11 @@ def _normalise_separators(number: str) -> str:
 
 
 def extract_portuguese_nif(text: str) -> Optional[str]:
+    """The issuer NIF, using the same choice as main.
+
+    A labelled NIF wins. A label that names the buyer is skipped. A bare
+    number is used only when no labelled issuer NIF was found.
+    """
     if not text:
         return None
     customer_nifs: set[str] = set()
@@ -289,6 +318,7 @@ def _is_customer_label(text: str, start: int) -> bool:
     before = text[max(line_start, start - 30) : start]
     before = re.split(r"[/|;]", before)[-1]
     return bool(CUSTOMER_LABEL.search(before))
+
 
 
 def _looks_like_nif(nif: str) -> bool:
@@ -733,19 +763,81 @@ def _safe_date(year: int, month: int, day: int) -> Optional[date]:
     return parsed
 
 
-def _guess_vendor(lines: list[str]) -> Optional[str]:
-    for line in lines[:12]:
-        cleaned = re.sub(r"\s+", " ", line).strip(" -·•|")
-        if len(cleaned) < 3 or len(cleaned) > 80:
-            continue
+def _is_disclaimer(cleaned: str) -> bool:
+    """A test banner is not the merchant. A company that merely contains 'teste' is."""
+    if not _DISCLAIMER_LINE.search(cleaned):
+        return False
+    if _COMPANY_SUFFIX.search(cleaned) and not re.search(
+        r"(?i)n[aã]o\s+[eé]\s+(?:uma?\s+)?(?:fatura|factura|recibo)", cleaned
+    ):
+        return False
+    return True
+
+
+def _line_is_role_not_merchant(cleaned: str) -> bool:
+    """A till, an operator or a price line. A company of that name is kept."""
+    if _COMPANY_SUFFIX.search(cleaned):
+        return False
+    if re.match(r"(?i)^(?:cliente|adquirente)\s*:", cleaned):
+        return True
+    if re.match(r"(?i)^(?:cliente|adquirente)\s*$", cleaned):
+        return True
+    if re.match(r"(?i)^operador\s*:", cleaned):
+        return True
+    if re.match(r"(?i)^caixa\s*(?::|\d)", cleaned):
+        return True
+    if re.match(r"(?i)^pre[cç]os?\s*(?:c/|com\b|incl)", cleaned):
+        return True
+    return bool(re.match(r"(?i)^(?:telefone|tel|tlm|capital\s+social)\b", cleaned))
+
+
+def _is_postcode_or_city(cleaned: str) -> bool:
+    if _CITY_ONLY.match(cleaned):
+        return True
+    match = re.match(r"^(\d{4}-\d{3})(?:\s+(.*))?$", cleaned)
+    if not match:
+        return False
+    rest = (match.group(2) or "").strip(" .")
+    return not rest or bool(_CITY_ONLY.match(rest))
+
+
+def _vendor_candidate(line: str) -> Optional[str]:
+    cleaned = re.sub(r"\s+", " ", line).strip(" -·•|")
+    if len(cleaned) < 3 or len(cleaned) > 80:
+        return None
+    if _COMPANY_SUFFIX.search(cleaned):
         if SKIP_VENDOR.match(cleaned):
+            return None
+    elif (
+        SKIP_VENDOR.match(cleaned)
+        or _is_disclaimer(cleaned)
+        or _line_is_role_not_merchant(cleaned)
+        or _is_postcode_or_city(cleaned)
+    ):
+        return None
+    if re.fullmatch(r"[\d\s./:-]+", cleaned):
+        return None
+    compact = re.sub(r"\s", "", cleaned)
+    if NIF_BARE.fullmatch(compact):
+        return None
+    if MONEY.search(cleaned) and not re.search(r"[A-Za-zÀ-ú]{3,}", cleaned):
+        return None
+    return cleaned[:255]
+
+
+def _guess_vendor(lines: list[str]) -> tuple[Optional[str], bool]:
+    """(name, low_certainty).
+
+    The first plausible line in the first 12 wins. A case-sensitive company
+    suffix on that line is the only thing that marks it certain. A later
+    suffix, or the line above a NIF, does not replace it.
+    """
+    for line in lines[:12]:
+        name = _vendor_candidate(line)
+        if not name:
             continue
-        if re.fullmatch(r"[\d\s./:-]+", cleaned):
-            continue
-        if MONEY.search(cleaned) and not re.search(r"[A-Za-zÀ-ú]{3,}", cleaned):
-            continue
-        return cleaned[:255]
-    return None
+        return name, _COMPANY_SUFFIX.search(name) is None
+    return None, True
 
 
 def _nearest_vat_rate(rate: Decimal) -> Optional[Decimal]:
@@ -765,7 +857,7 @@ def extract_fields(text: str) -> ExtractedFields:
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     credit = False
-    result.vendor_name = _guess_vendor(lines)
+    result.vendor_name, result.vendor_low_certainty = _guess_vendor(lines)
     result.vendor_nif = extract_portuguese_nif(text)
     result.document_date, ambiguous_date = _choose_date(text)
 
@@ -842,6 +934,8 @@ def extract_fields(text: str) -> ExtractedFields:
         if value is not None
     )
     result.confidence = min(95.0, 20.0 * filled)
+    if result.vendor_low_certainty:
+        result.confidence = min(result.confidence, 60.0)
     # No AT QR on this path, so the row always waits for a person.
     result.needs_review = True
     del ambiguous_date, printed_minus, amounts_conflict, filled

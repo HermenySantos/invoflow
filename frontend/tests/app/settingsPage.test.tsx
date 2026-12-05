@@ -3,7 +3,7 @@ import path from 'node:path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPage from '@/app/settings/page';
-import { DeleteAccountSheet, isDeleteConfirmed } from '@/components/settings/DeleteAccountSheet';
+import { DELETE_ACCOUNT_BODY, DeleteAccountSheet, isDeleteConfirmed } from '@/components/settings/DeleteAccountSheet';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import { hardNavigate } from '@/lib/navigate';
@@ -59,7 +59,14 @@ describe('/settings', () => {
     expect(screen.getByText('ana@empresa.pt')).toBeInTheDocument();
     expect(screen.queryByText('Nome')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Zona de perigo' })).toHaveClass('text-sm', 'font-semibold');
+    expect(await screen.findByRole('heading', { name: 'Zona de perigo' })).toHaveClass('text-sm', 'font-semibold');
+    const feedback = screen.getByRole('link', { name: 'Enviar comentários' });
+    expect(feedback).toHaveAttribute(
+      'href',
+      'mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow',
+    );
+    expect(feedback.className).toContain('focus-visible:ring-[#143D32]');
+    expect(screen.getByText('contacto@invoflow.pt')).toBeInTheDocument();
   });
 
   it('links bottom-nav Conta to /settings, with no header avatar link and no Sair button', async () => {
@@ -105,12 +112,13 @@ describe('/settings', () => {
     const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
     expect(exportButton).toBeDisabled();
     expect(exportButton).toHaveAccessibleDescription('Disponível em breve');
+    const before = vi.mocked(global.fetch).mock.calls.length;
     fireEvent.click(exportButton);
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(vi.mocked(global.fetch).mock.calls.length).toBe(before);
   });
 
-  it('stops account deletion at step 1 with the placeholder body, since no delete API exists', async () => {
-    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+  it('keeps account deletion on step 1 unless NEXT_PUBLIC_ACCOUNT_DELETE=1', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '');
     signInDemo();
     renderSettings();
 
@@ -119,11 +127,35 @@ describe('/settings', () => {
     fireEvent.click(trigger);
 
     const dialog = screen.getByRole('alertdialog', { name: 'Eliminar a conta?' });
-    expect(dialog).toHaveAccessibleDescription('[O que acontece aos recibos após eliminar a conta — a confirmar]');
+    expect(DELETE_ACCOUNT_BODY).toBe(
+      'Eliminar a conta apaga os documentos, os ficheiros guardados e os dados desta conta. Esta ação não pode ser anulada.',
+    );
+    expect(dialog).toHaveAccessibleDescription(DELETE_ACCOUNT_BODY);
     const continuar = screen.getByRole('button', { name: 'Continuar' });
     expect(continuar).toBeDisabled();
     expect(continuar).toHaveAccessibleDescription('A eliminação de conta ainda não está disponível.');
     expect(screen.queryByLabelText('Escreva ELIMINAR para confirmar')).not.toBeInTheDocument();
+  });
+
+  it('with NEXT_PUBLIC_ACCOUNT_DELETE=1, confirms ELIMINAR and sends DELETE /api/account', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    vi.mocked(global.fetch).mockResolvedValue(new Response(null, { status: 204 }));
+    signInDemo();
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Eliminar conta' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar conta' }));
+    });
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/account',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    expect(sessionStorage.getItem('invoflow-conta-eliminada')).toBe('1');
+    expect(hardNavigate).toHaveBeenCalledWith('/?conta=eliminada');
   });
 
   it('sends a signed-out visitor to /sign-in?next=/settings', async () => {
@@ -177,7 +209,17 @@ describe('Exportar os meus dados', () => {
 
   it('is enabled, describes the archive, and stays busy until the ZIP arrives, then downloads it', async () => {
     let resolve!: (r: Response) => void;
-    vi.mocked(global.fetch).mockReturnValue(new Promise<Response>((r) => (resolve = r)));
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((r) => (resolve = r));
+    });
     signInDemo();
     renderSettings();
 
@@ -193,13 +235,14 @@ describe('Exportar os meus dados', () => {
     await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
     expectHeld(button);
     fireEvent.click(button);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const exportCalls = vi.mocked(global.fetch).mock.calls.filter((call) => String(call[0]).includes('/api/account/export'));
+    expect(exportCalls).toHaveLength(1);
     // Its own polite status, separate from (not nested in) the always-mounted 429 region.
     const busyStatus = screen.getByText('A preparar o ficheiro…').closest('[role="status"]');
     expect(busyStatus).not.toBeNull();
     expect(busyStatus).not.toHaveAttribute('data-testid', 'rate-limit-region');
     expect(getRateLimitRegion()).not.toContainElement(busyStatus as HTMLElement);
-    const [url, init] = vi.mocked(global.fetch).mock.calls[0];
+    const [url, init] = exportCalls[0];
     expect(url).toBe('/api/account/export');
     expect((init as RequestInit).headers).toEqual({ 'X-Mock-User-Id': expect.stringMatching(/^demo-/) });
 
@@ -211,6 +254,100 @@ describe('Exportar os meus dados', () => {
     expect(clicked).toEqual(['Invoflow_meus_dados_20261119_101500.zip']);
     expect(URL.createObjectURL).toHaveBeenCalled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says the account was deleted when the account is already gone', async () => {
+    vi.mocked(global.fetch).mockResolvedValue(new Response('{}', { status: 410 }));
+    signInDemo();
+    renderSettings();
+
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('A sua conta foi eliminada.');
+    expect(alert).not.toHaveTextContent('Tente novamente');
+    expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+    const signOut = screen.getAllByRole('button', { name: 'Terminar sessão' });
+    expect(signOut).toHaveLength(1);
+    expect(signOut[0]).toHaveAttribute('aria-describedby', 'settings-deleted-message');
+    const message = document.getElementById('settings-deleted-message');
+    expect(message).toHaveTextContent('A sua conta foi eliminada.');
+    expect(message).not.toHaveAttribute('role', 'alert');
+    expect(message?.closest('[role="alert"]')).toBe(alert);
+    expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument();
+  });
+
+  it('keeps export, delete and sign-out hidden until the account check settles', async () => {
+    let resolve!: (r: Response) => void;
+    vi.mocked(global.fetch).mockReturnValue(new Promise<Response>((r) => (resolve = r)));
+    signInDemo();
+    renderSettings();
+
+    expect(await screen.findByText('ana@empresa.pt')).toBeInTheDocument();
+    const placeholder = document.querySelector('div.mt-4.h-11');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder).toHaveAttribute('aria-hidden', 'true');
+    expect(placeholder).not.toHaveAttribute('tabindex');
+    const focused = document.activeElement;
+    (placeholder as HTMLElement).focus();
+    expect(document.activeElement).toBe(focused);
+    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolve(
+        new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    expect(await screen.findByRole('button', { name: 'Exportar os meus dados' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Eliminar conta' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+  });
+
+  it('shows the normal page when the account check fails', async () => {
+    vi.mocked(global.fetch).mockRejectedValue(new Error('offline'));
+    signInDemo();
+    renderSettings();
+
+    expect(await screen.findByRole('button', { name: 'Eliminar conta' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exportar os meus dados' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+    expect(screen.queryByText('A sua conta foi eliminada.')).not.toBeInTheDocument();
+  });
+
+  it('shows the deleted account once when the export is refused', async () => {
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 410 }));
+    });
+    signInDemo();
+    renderSettings();
+
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    exportButton.focus();
+    await act(async () => {
+      fireEvent.click(exportButton);
+    });
+
+    const alert = await screen.findByRole('alert');
+    const signOut = screen.getByRole('button', { name: 'Terminar sessão' });
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('A sua conta foi eliminada.');
+    expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
   });
 
   it('shows an error toast when the export fails, and clears it on Fechar', async () => {
@@ -236,6 +373,12 @@ describe('Exportar os meus dados', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       vi.mocked(global.fetch)
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
         .mockResolvedValueOnce(
           new Response(
             JSON.stringify({ detail: 'Demasiados pedidos. Aguarde 50 s e tente novamente.', error: { code: 'RATE_LIMITED' } }),
@@ -312,8 +455,9 @@ describe('Exportar os meus dados', () => {
     signInDemo();
     renderSettings();
 
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
     await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Exportar os meus dados' }));
+      fireEvent.click(exportButton);
     });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível exportar os seus dados. Tente novamente.');
@@ -333,8 +477,25 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
   });
 
   it('stays at step 1 with the flag off, even with an API', () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '');
     render(<DeleteAccountSheet onClose={vi.fn()} onDelete={vi.fn()} onDeleted={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Continuar' })).toBeDisabled();
+  });
+
+  it('sends the delete request once when Eliminar conta is pressed twice', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    let release: () => void = () => {};
+    const onDelete = vi.fn(() => new Promise<void>((resolve) => {
+      release = resolve;
+    }));
+    render(<DeleteAccountSheet onClose={vi.fn()} onDelete={onDelete} onDeleted={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+    const confirm = screen.getByRole('button', { name: 'Eliminar conta' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    release();
   });
 
   it('enables the danger button only for exact ELIMINAR, then reports success', async () => {
@@ -346,6 +507,8 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
     fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     const input = screen.getByLabelText('Escreva ELIMINAR para confirmar');
     const confirm = screen.getByRole('button', { name: 'Eliminar conta' });
+    expect(confirm).toHaveClass('whitespace-nowrap', 'w-full');
+    expect(confirm.parentElement).toHaveClass('flex-col');
     expect(confirm).toHaveClass('btn-danger');
     expect(confirm).toBeDisabled();
 
@@ -363,6 +526,52 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
     });
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(onDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the backend detail when the erase only partly finishes', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    const detail = 'Os documentos e os ficheiros foram apagados, mas a conta de acesso não. Tente novamente.';
+    render(
+      <DeleteAccountSheet
+        onClose={vi.fn()}
+        onDelete={vi.fn().mockRejectedValue({ status: 502, message: detail })}
+        onDeleted={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    const input = screen.getByLabelText('Escreva ELIMINAR para confirmar');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(document.getElementById('delete-account-error')).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog', { name: 'Eliminar a conta?' })).toHaveAccessibleDescription(DELETE_ACCOUNT_BODY);
+
+    fireEvent.change(input, { target: { value: 'ELIMINAR' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar conta' }));
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(detail);
+    expect(document.activeElement).toBe(input);
+    expect(input).toHaveProperty('readOnly', false);
+  });
+
+  it('shows the partial-erase detail instead of the generic failure', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    const detail = 'A eliminação ficou a meio. Tente novamente para terminar.';
+    render(
+      <DeleteAccountSheet
+        onClose={vi.fn()}
+        onDelete={vi.fn().mockRejectedValue({ status: 502, message: detail })}
+        onDeleted={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar conta' }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(detail);
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Não foi possível eliminar a conta. Tente novamente.');
   });
 
   it('keeps the sheet open with an alert when deletion fails', async () => {

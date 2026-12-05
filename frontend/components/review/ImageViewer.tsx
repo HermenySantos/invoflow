@@ -57,15 +57,29 @@ export function ImageViewer({
 
   // Reset state when src changes. A cached image can already be complete before onLoad.
   useEffect(() => {
-    setIsLoading(true);
-    setHasError(false);
     setZoomIndex(0);
     setPosition({ x: 0, y: 0 });
     const img = imageRef.current;
     if (img?.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setIsLoading(false);
+      setHasError(false);
       onIntrinsicSizeRef.current?.(img.naturalWidth, img.naturalHeight);
+      return;
     }
+    setIsLoading(true);
+    setHasError(false);
   }, [src]);
+
+  // React's onTouchMove is passive, so preventDefault there logs a console error.
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    const blockPinchScroll = (event: TouchEvent) => {
+      if (event.touches.length === 2) event.preventDefault();
+    };
+    node.addEventListener('touchmove', blockPinchScroll, { passive: false });
+    return () => node.removeEventListener('touchmove', blockPinchScroll);
+  }, [src, isFullscreen]);
 
   const handleZoomIn = useCallback(() => {
     setZoomIndex(prev => Math.min(prev + 1, MAX_ZOOM));
@@ -137,7 +151,6 @@ export function ImageViewer({
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
     if (e.touches.length === 2 && lastTouchDistance.current !== null) {
-      e.preventDefault();
       const distance = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY

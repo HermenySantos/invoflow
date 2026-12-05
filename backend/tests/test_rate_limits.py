@@ -16,6 +16,15 @@ from tests.test_jwt_validation import clerk, token  # noqa: F401  (clerk is a fi
 LIMIT = 3
 
 
+def test_a_whole_minute_wait_is_written_in_minutes():
+    from app.core.rate_limit import rate_limit_message
+
+    assert rate_limit_message(60) == "Demasiados pedidos. Aguarde 1 minuto e tente novamente."
+    assert rate_limit_message(3600) == "Demasiados pedidos. Aguarde 60 minutos e tente novamente."
+    assert rate_limit_message(1) == "Demasiados pedidos. Aguarde 1 segundo e tente novamente."
+    assert rate_limit_message(42) == "Demasiados pedidos. Aguarde 42 segundos e tente novamente."
+
+
 @pytest.fixture
 def small_limits(monkeypatch):
     for name in ("rate_limit_write", "rate_limit_upload", "rate_limit_export", "rate_limit_efatura"):
@@ -52,7 +61,7 @@ def test_over_the_limit_is_429_with_retry_after_and_no_internals(client: TestCli
     assert 1 <= retry_after <= 60
     body = response.json()
     assert body["error"]["code"] == "RATE_LIMITED"
-    assert body["detail"] == f"Demasiados pedidos. Aguarde {retry_after} s e tente novamente."
+    assert body["detail"] == rate_limit.rate_limit_message(retry_after)
     assert "Traceback" not in response.text
     assert "minute" not in response.text
 

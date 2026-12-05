@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -6,6 +8,7 @@ import pytest
 from pypdf import PdfReader
 
 from app.services.ocr_extract import extract_fields, extract_portuguese_nif, parse_pt_amount
+from tests.ocr_extract_baseline import extract_portuguese_nif as main_nif
 
 FIXTURES = Path(__file__).parent / "fixtures" / "libreoffice"
 
@@ -32,6 +35,54 @@ def test_parse_pt_amount():
 def test_nif_labeled():
     assert extract_portuguese_nif("NIF: 500100144") == "500100144"
     assert extract_portuguese_nif("Contribuinte 500829993") == "500829993"
+
+
+CAFE_EXEMPLO = """
+TESTE INVOFLOW - NAO E FATURA REAL
+Cafe Exemplo Lda
+NIF 999999990
+24/11/2026
+Total 2,00 EUR
+IVA 23% 0,37 EUR
+"""
+
+
+def test_test_banner_is_not_the_merchant():
+    """600x900 smoke-test receipt: disclaimer, then the company beside the NIF."""
+    fields = extract_fields(CAFE_EXEMPLO)
+    assert fields.vendor_name == "Cafe Exemplo Lda"
+    assert fields.vendor_low_certainty is False
+    assert fields.vendor_nif == "999999990"
+    assert fields.document_date == date(2026, 11, 24)
+    assert fields.gross_amount == Decimal("2.00")
+    assert fields.vat_amount == Decimal("0.37")
+    assert fields.vat_rate == Decimal("23.00")
+
+
+def test_plain_header_is_not_replaced_by_a_later_company():
+    fields = extract_fields("PROMOCAO DE NATAL\nPadaria Exemplo S.A.\nNIF 123456002\nTotal 1,00")
+    assert fields.vendor_name == "PROMOCAO DE NATAL"
+    assert fields.vendor_low_certainty is True
+
+
+def test_low_certainty_merchant_caps_confidence():
+    fields = extract_fields("Loja do Bairro\nTotal 10,00 EUR\nIVA 2,30")
+    assert fields.vendor_name == "Loja do Bairro"
+    assert fields.vendor_low_certainty is True
+    assert fields.confidence <= 60
+    from app.api.documents import parse_field_confidence
+    from app.services.ocr_extract import extracted_to_json
+
+    parsed = parse_field_confidence(extracted_to_json(fields), fields.confidence)
+    assert parsed is not None
+    assert parsed.vendor_name == 40.0
+    from types import SimpleNamespace
+
+    raw = extracted_to_json(fields)
+    ready = SimpleNamespace(status="ready", id="doc-ready")
+    assert parse_field_confidence(raw, fields.confidence, document=ready) is None
+    pending = SimpleNamespace(status="needs_review", id="doc-pending")
+    assert parse_field_confidence(raw, fields.confidence, document=pending).vendor_name == 40.0
 
 
 def test_extract_continente_receipt():
@@ -207,6 +258,137 @@ def test_amounts_with_thousands_separators(raw, expected):
 def test_nif_must_pass_check_digit():
     assert extract_portuguese_nif("NIF 123456780") is None
     assert extract_portuguese_nif("NIF 123456002") == "123456002"
+    assert extract_portuguese_nif("NIF 400000000") is None
+
+
+def test_customer_nif_on_the_same_words_is_not_the_issuer():
+    # Same choice as main. A buyer NIF that main still returns is an xfail in the corpus.
+    for text in (
+        "NIF Cliente: 123456789",
+        "Contribuinte cliente 123456789\nNIF: 123456002",
+    ):
+        assert extract_portuguese_nif(text) == main_nif(text)
+
+
+def test_plain_nif_lines_match_main():
+    samples = (
+        "Cliente\nMaria Sousa\nNIF:\n123456789\n\nCafe Exemplo Lda\nNIF: 123456002",
+        "Adquirente\nNIF: 123456789\nNIF: 123456002",
+        "NIF do cliente\n123456789\nFornecedor\nNIF: 123456002",
+        "Contribuinte\nNIF: 123456789\nEmitente\nNIF: 123456002",
+        "Contribuinte 500829993",
+    )
+    for text in samples:
+        assert extract_portuguese_nif(text) == main_nif(text)
+
+
+def test_saint_and_shop_names_keep_the_issuer_nif():
+    for name in ("S. Bento Pastelaria", "S. João", "Sr. Frango", "Sra. Bifana"):
+        text = f"{name}\nNIF: 123456002\nCliente\nNIF: 123456789"
+        assert extract_portuguese_nif(text) == "123456002", name
+
+
+def test_exmo_senhor_lines_match_main():
+    samples = (
+        "Exmo Senhor\nNIF: 123456789\nPadaria Lda\nNIF: 123456002",
+        "Exmo. Senhor\nNIF: 123456789\nNIF: 123456002",
+        "Exmo. Sr. João Silva\nNIF: 123456789\nNIF: 123456002",
+        "Excelentíssimo Senhor\nNIF: 123456789\nNIF: 123456002",
+        "Para: Exmo. Sr. Maria NIF: 123456789\nNIF: 123456002",
+        "EXM0 Sr.\nNIF: 123456789\nNIF: 123456002",
+        "Exrnos Srs.\nNIF: 123456789\nNIF: 123456002",
+    )
+    for text in samples:
+        assert extract_portuguese_nif(text) == main_nif(text)
+
+
+def test_a_buyer_nif_that_is_last_is_not_the_issuer():
+    seller, buyer = "503504564", "123456789"
+    probes = {
+        "Contribuinte n.º / Cliente": f"Loja A\nContribuinte n.º {seller}\nCliente: Maria\nNIF: {buyer}\nTotal 1,00",
+        "Contribuinte n.º / Cliente, no total": f"Loja A\nContribuinte n.º {seller}\nCliente: Maria\nNIF: {buyer}",
+        "bare seller NIF / Cliente": f"Loja A\n{seller}\nCliente: Maria\nNIF: {buyer}\nTotal 1,00",
+        "NIF emitente / Adquirente": f"Loja A\nNIF emitente: {seller}\nAdquirente\nMaria\nNIF: {buyer}",
+        "Contribuinte n.º / Sr. João Silva": f"Loja A\nContribuinte n.º {seller}\nSr. João Silva\nNIF: {buyer}\nTotal 1,00",
+        "Contribuinte n.º / Para": f"Loja A\nContribuinte n.º {seller}\nPara: Maria\nNIF: {buyer}",
+        "Contribuinte n.º / consumidor final": f"Loja A\nContribuinte n.º {seller}\nCliente: Consumidor final\nNIF: 999999990\nTotal 1,00",
+        "lastnif.png": (
+            "Loja Azul\n\nRua X 1, 4000-100 Porto\n"
+            f"Contribuinte n.º {seller}\nFatura simplificada FS 2026/9\n"
+            f"Total: 8,00 EUR\n\nCliente: Maria Sousa\n\nNIF: {buyer}"
+        ),
+        "srjoao.png": (
+            "Sr. Frango Churrasqueira\nAv. Central 1\n\n"
+            f"NIF: {seller}\n\nSr. João Silva\n\nNIF: {buyer}\n\nTotal: 9,90 EUR"
+        ),
+    }
+    for name, text in probes.items():
+        assert extract_portuguese_nif(text) == main_nif(text), name
+
+
+@pytest.mark.ocr_corpus
+def test_lastnif_and_srjoao_images_keep_the_issuer_nif():
+    tesseract = shutil.which("tesseract")
+    if not tesseract:
+        pytest.skip("tesseract not installed")
+    folder = Path(__file__).parent / "fixtures"
+    for name in ("lastnif.png", "srjoao.png"):
+        text = subprocess.check_output(
+            [tesseract, str(folder / name), "stdout", "-l", "por"],
+            text=True,
+        )
+        assert extract_portuguese_nif(text) == main_nif(text), name
+
+
+def test_a_heading_with_no_buyer_nif_keeps_the_issuer():
+    assert extract_portuguese_nif("Cliente\nTotal\nCafe Exemplo\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo. Sr.\nTotal\nCafe Exemplo\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo. Sr.\nNIF: 123456780\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Cliente: Maria\nNIF: 123456780\nNIF: 123456002") == "123456002"
+
+
+def test_a_thank_you_line_does_not_hide_the_issuer_nif():
+    assert extract_portuguese_nif(
+        "Exmo cliente, obrigado\nNIF: 123456002\nOutra Loja\nNIF: 123456789"
+    ) == "123456002"
+
+
+def test_a_buyer_heading_without_a_nif_does_not_hide_the_issuer():
+    assert extract_portuguese_nif("Exmo cliente, obrigado\nCafe Exemplo Lda\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmos. Clientes: bem-vindos\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo Café\nRua 1\nNIF: 123456002") == "123456002"
+
+
+def test_salutation_variants_match_main():
+    samples = [
+        "Exmº Sr.\nMaria Sousa\nNIF: 123456789\nNIF: 123456002",
+        "Exm.º\nNIF: 123456789\nCafe Lda\nNIF: 123456002",
+        "Exma.ª\nNIF: 123456789\nNIF: 123456002",
+        "Ex.ma\nAna Costa\nNIF: 123456789\nFornecedor\nNIF: 123456002",
+        "Ex.mos\nNIF: 123456789\nNIF: 123456002",
+        "Exmo.Sr.\nNIF: 123456789\nNIF: 123456002",
+        "Ex.mo(a) Sr(a)\nNIF: 123456789\nNIF: 123456002",
+        "Exrno.\nNIF: 123456789\nNIF: 123456002",
+        "Excelentíssimo\nNIF: 123456789\nNIF: 123456002",
+        "Caro cliente\nNIF: 123456789\nNIF: 123456002",
+        "Cl1ente\nNIF: 123456789\nNIF: 123456002",
+        "Para:\nMaria Sousa\nNIF: 123456789\nNIF: 123456002",
+        "Sr. Maria Sousa\nNIF: 123456789\nNIF: 123456002",
+    ]
+    for text in samples:
+        assert extract_portuguese_nif(text) == main_nif(text), text
+
+
+def test_salutation_lines_match_main():
+    samples = (
+        "Exmo(s) Sr(s)\nMaria Sousa\nNIF: 123456789\nCafe Exemplo Lda\nNIF: 123456002",
+        "Exmo. Sr.\nJoao Silva\nNIF: 123456789\nNIF: 123456002",
+        "Exma\nAna Costa\nNIF 123456789\nFornecedor\nNIF: 123456002",
+        "Exmos\nNIF: 123456789\nNIF: 123456002",
+        "Ex.mo\nNIF: 123456789\nEmitente\nNIF: 123456002",
+    )
+    for text in samples:
+        assert extract_portuguese_nif(text) == main_nif(text)
 
 
 def test_vendor_nif_preferred_over_customer_nif():

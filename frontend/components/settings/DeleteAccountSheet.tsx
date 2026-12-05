@@ -1,17 +1,33 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 
 export const DELETE_CONFIRM_WORD = 'ELIMINAR';
 
+export const DELETE_ACCOUNT_BODY =
+  'Eliminar a conta apaga os documentos, os ficheiros guardados e os dados desta conta. Esta ação não pode ser anulada.';
+
+const DELETE_ACCOUNT_FALLBACK = 'Não foi possível eliminar a conta. Tente novamente.';
+
 /** Exact, case-sensitive match: no trimming, so a trailing space does not confirm. */
 export const isDeleteConfirmed = (typed: string) => typed === DELETE_CONFIRM_WORD;
 
+function deleteFailureText(err: unknown): string {
+  if (!err || typeof err !== 'object' || !('status' in err) || !('message' in err)) {
+    return DELETE_ACCOUNT_FALLBACK;
+  }
+  const message = (err as { message?: unknown }).message;
+  if (typeof message === 'string' && message.trim() && message !== 'Account delete failed') {
+    return message;
+  }
+  return DELETE_ACCOUNT_FALLBACK;
+}
+
 interface DeleteAccountSheetProps {
   onClose: () => void;
-  /** Calls the delete-account API. There is none yet, so the flow stops at step 1 until one is passed. */
+  /** Calls DELETE /api/account. The button stays on step 1 until this is passed and NEXT_PUBLIC_ACCOUNT_DELETE=1. */
   onDelete?: () => Promise<void>;
   onDeleted: () => void;
 }
@@ -22,20 +38,28 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
+  const busyRef = useRef(false);
 
   const close = () => {
     if (!busy) onClose();
   };
 
+  useEffect(() => {
+    if (step === 2) confirmRef.current?.focus();
+  }, [step, busy, error]);
+
   const confirm = async () => {
-    if (!onDelete || !isDeleteConfirmed(typed)) return;
+    if (!onDelete || !isDeleteConfirmed(typed) || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       await onDelete();
       onDeleted();
-    } catch {
-      setError('Não foi possível eliminar a conta. Tente novamente.');
+    } catch (err) {
+      setError(deleteFailureText(err));
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -49,30 +73,27 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
       <div
         role="alertdialog"
         aria-modal="true"
+        aria-busy={busy || undefined}
         aria-labelledby="delete-account-title"
-        aria-describedby={step === 1 ? 'delete-account-body' : undefined}
+        aria-describedby="delete-account-body"
         className="bg-[var(--ff-surface)] rounded-t-2xl sm:rounded-2xl shadow-xl w-full max-w-sm p-6"
       >
         <h2 id="delete-account-title" className="text-lg font-semibold text-[var(--ff-text)]">
           Eliminar a conta?
         </h2>
+        <p id="delete-account-body" className="mt-3 text-sm text-[var(--ff-text-muted)]">
+          {DELETE_ACCOUNT_BODY}
+        </p>
 
         {step === 1 ? (
           <>
-            {/* Placeholder until the retention copy is confirmed. Must not become a legal or retention claim here. */}
-            <p
-              id="delete-account-body"
-              className="mt-3 rounded-[var(--ff-radius)] border border-dashed border-[var(--ff-border)] p-3 text-sm text-[var(--ff-text-muted)]"
-            >
-              [O que acontece aos recibos após eliminar a conta — a confirmar]
-            </p>
             {!enabled && (
               <p id="delete-account-unavailable" className="mt-3 text-sm text-[var(--ff-text-muted)]">
                 A eliminação de conta ainda não está disponível.
               </p>
             )}
-            <div className="mt-6 flex gap-3">
-              <button type="button" data-autofocus onClick={close} className="flex-1 btn-secondary btn-md min-h-11">
+            <div className="mt-6 flex flex-col gap-3">
+              <button type="button" data-autofocus onClick={close} className="w-full whitespace-nowrap btn-secondary btn-md min-h-11">
                 Cancelar
               </button>
               <button
@@ -80,7 +101,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
                 onClick={() => setStep(2)}
                 disabled={!enabled}
                 aria-describedby={enabled ? undefined : 'delete-account-unavailable'}
-                className="flex-1 btn-secondary btn-md min-h-11"
+                className="w-full whitespace-nowrap btn-secondary btn-md min-h-11"
               >
                 Continuar
               </button>
@@ -98,33 +119,36 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
               Escreva ELIMINAR para confirmar
             </label>
             <input
+              ref={confirmRef}
               id="delete-account-confirm"
               type="text"
-              data-autofocus
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
-              disabled={busy}
+              readOnly={busy}
+              aria-disabled={busy || undefined}
               className="input"
               aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'delete-account-error' : undefined}
+              aria-describedby="delete-account-error"
             />
-            {error && (
-              <p id="delete-account-error" role="alert" className="mt-2 text-sm text-[var(--ff-danger)]">
-                {error}
-              </p>
-            )}
-            <div className="mt-6 flex gap-3">
-              <button type="button" onClick={close} disabled={busy} className="flex-1 btn-secondary btn-md min-h-11">
+            <p
+              id="delete-account-error"
+              role="alert"
+              className={error ? 'mt-2 text-sm text-[var(--ff-danger)]' : 'sr-only'}
+            >
+              {error ?? ''}
+            </p>
+            <div className="mt-6 flex flex-col gap-3">
+              <button type="button" onClick={close} disabled={busy} className="w-full whitespace-nowrap btn-secondary btn-md min-h-11">
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={!isDeleteConfirmed(typed) || busy}
                 aria-busy={busy || undefined}
-                className="flex-1 btn-danger btn-md min-h-11 gap-2"
+                className="w-full whitespace-nowrap btn-danger btn-md min-h-11 gap-2"
               >
                 {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                 Eliminar conta

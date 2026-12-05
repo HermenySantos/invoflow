@@ -247,7 +247,7 @@ def get_summary(
     
     for row in counted:
         d = row.document
-        cat = d.expense_category or "other"
+        cat = d.expense_category or "uncategorized"
         sect = d.irs_sector or "geral"
         amount = row.gross
         vat = row.vat

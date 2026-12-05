@@ -1,6 +1,6 @@
 # Known limitations
 
-Suggestions on a receipt are inert text. They never set the document type or the number, and nothing on the review screen applies them in one tap.
+A suggested document type is the next option in the confirmation list, marked as a suggestion. The list starts on Por classificar, including when the suggestion is a credit note. Choosing that option enables confirmation. The suggestion does not fill the edit form and does not fill the invoice number. A number stays a suggestion until the person types it.
 
 ## Series token
 

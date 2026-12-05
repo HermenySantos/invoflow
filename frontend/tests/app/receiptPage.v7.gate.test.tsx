@@ -95,17 +95,16 @@ describe('receipt page gate 7', () => {
     getUseParamsMock().mockImplementation(() => ({ id: 'doc-v6' }));
   });
 
-  it('shows a suggestion as text and never as a control', async () => {
+  it('preselects the suggestion and does not turn the suggestion text into a control', async () => {
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
     expect(confirm).toBeDisabled();
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('unclassified');
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getAllByText('Sugestão: Fatura')[0]);
-    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('unclassified');
-    fireEvent.click(confirm);
-    expect(updateDocument).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('unclassified');
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     expect(screen.getByLabelText('N.º da fatura')).toHaveValue('');
@@ -150,14 +149,14 @@ describe('receipt page gate 7', () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt({ invoice_number: 'FT A/12' }));
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     expect(screen.getByText(SERIES_MISMATCH_DETAIL)).toBeInTheDocument();
     expect(confirm).toBeDisabled();
     fireEvent.click(confirm);
     expect(updateDocument).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     const save = screen.getByRole('button', { name: 'Guardar e confirmar' });
     expect(save).toBeDisabled();
     expect(screen.getAllByText(SERIES_MISMATCH_DETAIL).length).toBeGreaterThan(0);
@@ -169,7 +168,7 @@ describe('receipt page gate 7', () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt({ invoice_number: 'INV-100' }));
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     expect(screen.queryByText(SERIES_MISMATCH_DETAIL)).not.toBeInTheDocument();
     expect(confirm).toBeEnabled();
     fireEvent.click(confirm);
@@ -220,13 +219,26 @@ describe('receipt page gate 7', () => {
     expect(screen.queryByText('Loja A')).not.toBeInTheDocument();
     expect(screen.getByText('Loja B')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'FS' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'FS' } });
     fireEvent.click(screen.getByRole('button', { name: 'Está correto' }));
     await waitFor(() => expect(updateDocument).toHaveBeenCalledTimes(1));
     expect(updateDocument).toHaveBeenCalledWith('doc-b', {
       document_type: 'FS',
       status: 'ready',
     });
+  });
+
+  it('offers to end the session when the account was deleted', async () => {
+    vi.mocked(api.getDocument).mockRejectedValue({ status: 410, message: 'gone' });
+    renderPage();
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('A sua conta foi eliminada.');
+    expect(document.getElementById('receipt-deleted-message')).toHaveTextContent('A sua conta foi eliminada.');
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toHaveAttribute('aria-describedby', 'receipt-deleted-message');
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remover recibo' })).not.toBeInTheDocument();
   });
 
   it('drops the previous receipt when the next fetch fails', async () => {
@@ -247,7 +259,10 @@ describe('receipt page gate 7', () => {
     getUseParamsMock().mockReturnValue({ id: 'doc-b' });
     view.rerender(pageTree());
 
-    expect(await screen.findByText('Não foi possível carregar o recibo.')).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('Não foi possível carregar o recibo.');
+    expect(screen.queryByRole('button', { name: 'Remover recibo' })).not.toBeInTheDocument();
     expect(screen.queryByText('Loja A')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument();
     expect(updateDocument).not.toHaveBeenCalled();

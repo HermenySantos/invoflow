@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { parseAmountInput } from "@/lib/amount";
 import { api, Summary, CategoryBreakdown } from "@/lib/api";
@@ -142,7 +143,8 @@ export default function SummaryPage() {
       );
       setSummary(data);
     } catch (err) {
-      setError("Não foi possível carregar o resumo");
+      const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+      setError(gone ? ACCOUNT_DELETED_TEXT : "Não foi possível carregar o resumo.");
       console.error(err);
     } finally {
       setIsLoading(false);
@@ -159,7 +161,11 @@ export default function SummaryPage() {
       .catch((err) => {
         console.error(err);
         // Fall back to the full dashboard rather than hide a real account's figures.
-        if (!cancelled) setHasAnyDocuments(true);
+        if (!cancelled) {
+          const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+          if (gone) setError(ACCOUNT_DELETED_TEXT);
+          setHasAnyDocuments(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -313,7 +319,7 @@ export default function SummaryPage() {
     );
   }
 
-  if (!hasAnyDocuments && !(summary && summary.total_documents > 0)) {
+  if (!hasAnyDocuments && !(summary && summary.total_documents > 0) && error !== ACCOUNT_DELETED_TEXT) {
     return (
       <AppLayout title="IVA">
         <div className="p-4 pb-8 md:px-0">
@@ -906,12 +912,16 @@ function LoadingSkeleton() {
 
 function ErrorCard({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
-    <div className="card p-6 text-center">
+    <div className="card p-6 text-center" role="alert">
       <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
-      <p className="text-gray-600">{error}</p>
-      <button onClick={onRetry} className="btn-secondary btn-md mt-4">
-        Tentar novamente
-      </button>
+      <p id={error === ACCOUNT_DELETED_TEXT ? 'summary-deleted-message' : undefined} className="text-gray-600">{error}</p>
+      {error === ACCOUNT_DELETED_TEXT ? (
+        <SignOutSessionButton describedBy="summary-deleted-message" />
+      ) : (
+        <button onClick={onRetry} className="btn-secondary btn-md mt-4">
+          Tentar novamente
+        </button>
+      )}
     </div>
   );
 }
@@ -976,7 +986,7 @@ function CategoryBreakdownSection({
                 <div className="flex items-center justify-between gap-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-sm text-gray-900 font-medium truncate">
-                      {info.label}
+                      {item.label || info.label}
                     </span>
                     {type === "expense" && (
                       <DeductibleBadge pct={deductiblePct} />

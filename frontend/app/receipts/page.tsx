@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from "react";
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { api, Document } from '@/lib/api';
@@ -95,7 +96,8 @@ export default function ReceiptsPage() {
       setDocuments(data.documents);
       if (data.documents.length > 0) setHasSeenDocuments(true);
     } catch (err) {
-      setError("Não foi possível carregar os recibos.");
+      const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status: unknown }).status) : 0;
+      setError(status === 410 ? ACCOUNT_DELETED_TEXT : 'Não foi possível carregar os recibos.');
       console.error(err);
     } finally {
       setIsLoading(false);
@@ -263,14 +265,17 @@ export default function ReceiptsPage() {
               className="w-12 h-12 text-danger-500 mx-auto mb-3"
               aria-hidden="true"
             />
-            <p className="text-gray-600">{error}</p>
-            <button
-              onClick={() => fetchDocuments(activeCategory)}
-              className="btn-secondary btn-md mt-4"
-              aria-label="Tentar carregar de novo"
-            >
-              Tentar de novo
-            </button>
+            <p id={error === ACCOUNT_DELETED_TEXT ? 'receipts-deleted-message' : undefined} className="text-gray-600">{error}</p>
+            {error === ACCOUNT_DELETED_TEXT ? (
+              <SignOutSessionButton describedBy="receipts-deleted-message" />
+            ) : (
+              <button
+                onClick={() => fetchDocuments(activeCategory)}
+                className="btn-secondary btn-md mt-4"
+              >
+                Tentar de novo
+              </button>
+            )}
           </div>
         ) : documents.length === 0 && !hasFilters ? (
           <div className="card p-8 text-center">
@@ -365,6 +370,7 @@ export default function ReceiptsPage() {
                 const date = formatDate(doc.document_date || doc.created_at);
                 const amount = formatCurrency(doc.gross_amount);
                 const catInfo = getExpenseCategoryInfo(doc.expense_category);
+                const categoryLabel = doc.expense_category ? catInfo.label : 'Sem categoria';
                 const CatIcon = ICON_MAP[catInfo.icon] || Tag;
                 const hasError = doc.validation_warnings?.some(
                   (w) => w.severity === "error",
@@ -403,7 +409,7 @@ export default function ReceiptsPage() {
                     <Link
                       href={`/receipts/${doc.id}`}
                       className="card p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors"
-                      aria-label={`${vendorName}, ${date}, ${amount}, ${catInfo.label}, Estado: ${statusInfo.label}${linkedAtAria}${linkNotice}${reviewAria}${clashAria}`}
+                      aria-label={`${vendorName}, ${date}, ${amount}, ${categoryLabel}, Estado: ${statusInfo.label}${linkedAtAria}${linkNotice}${reviewAria}${clashAria}`}
                     >
                       {/* Category icon */}
                       <div
@@ -446,7 +452,7 @@ export default function ReceiptsPage() {
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className={`${catInfo.textColor} text-xs`}>
-                              {catInfo.label}
+                              {categoryLabel}
                             </span>
                           </div>
                           {linkedAtPair ? (

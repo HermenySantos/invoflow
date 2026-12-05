@@ -14,6 +14,16 @@ from app.core.config import get_settings
 
 settings = get_settings()
 
+def rate_limit_message(seconds: int) -> str:
+    """Whole minutes when the wait is at least a minute. Shorter waits stay in seconds."""
+    if seconds >= 60 and seconds % 60 == 0:
+        minutes = seconds // 60
+        unit = "minuto" if minutes == 1 else "minutos"
+        return f"Demasiados pedidos. Aguarde {minutes} {unit} e tente novamente."
+    unit = "segundo" if seconds == 1 else "segundos"
+    return f"Demasiados pedidos. Aguarde {seconds} {unit} e tente novamente."
+
+
 RATE_LIMITED_MESSAGE = "Demasiados pedidos. Aguarde {seconds} s e tente novamente."
 
 
@@ -50,6 +60,7 @@ RATE_LIMITS = {
     "export": lambda: settings.rate_limit_export,
     "efatura": lambda: settings.rate_limit_efatura,
     "account_export": lambda: settings.rate_limit_account_export,
+    "account_delete": lambda: settings.rate_limit_account_delete,
     "health": lambda: settings.rate_limit_health,
     "waitlist": lambda: settings.rate_limit_waitlist,
 }

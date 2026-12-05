@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from 'next/navigation';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
@@ -17,11 +18,13 @@ export function ScanReceipt() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const uploadButtonRef = useRef<HTMLButtonElement>(null);
 
   const [state, setState] = useState<UploadState>('idle');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const accountDeleted = useRef(false);
   const uploadWait = useRetryCountdown();
 
   useEffect(() => {
@@ -32,12 +35,23 @@ export function ScanReceipt() {
     };
   }, [previewUrl]);
 
+  useEffect(() => {
+    if (state === 'preview') uploadButtonRef.current?.focus();
+  }, [state]);
+
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (accountDeleted.current) {
+      e.target.value = '';
+      setError(ACCOUNT_DELETED_TEXT);
+      setState('error');
+      return;
+    }
 
     if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
       setError('Escolha uma imagem ou PDF.');
+      setState('idle');
       return;
     }
 
@@ -87,7 +101,14 @@ export function ScanReceipt() {
           : '';
       const status =
         typeof err === 'object' && err !== null && 'status' in err ? Number(err.status) : 0;
-      setError(status === 415 && message ? message : 'O carregamento falhou. Tente outra vez.');
+      if (status === 410) accountDeleted.current = true;
+      setError(
+        status === 410
+          ? ACCOUNT_DELETED_TEXT
+          : status === 415 && message
+            ? message
+            : 'O carregamento falhou. Tente outra vez.',
+      );
       setState('error');
     }
   };
@@ -98,7 +119,7 @@ export function ScanReceipt() {
     }
     setPreviewUrl(null);
     setSelectedFile(null);
-    setError(null);
+    if (!accountDeleted.current) setError(null);
     // Its text says the file is still selected, so it no longer applies; the region stays and empties.
     uploadWait.clear();
     setState('idle');
@@ -128,6 +149,14 @@ export function ScanReceipt() {
       <div className="space-y-4">
         {state === 'idle' ? (
           <>
+            {error && (
+              <div className="card p-3 bg-red-50 border-red-200" role="alert">
+                <p id={error === ACCOUNT_DELETED_TEXT ? 'upload-deleted-message' : undefined} className="text-sm text-red-700">{error}</p>
+                {error === ACCOUNT_DELETED_TEXT ? (
+                  <SignOutSessionButton autoFocus describedBy="upload-deleted-message" />
+                ) : null}
+              </div>
+            )}
             {/* On a short screen (phone in landscape) the tile is a row, so it and 'Carregar PDF ou foto' fit above the nav */}
             <button
               onClick={() => cameraInputRef.current?.click()}
@@ -171,8 +200,11 @@ export function ScanReceipt() {
             </div>
 
             {error && (
-              <div className="card p-3 bg-red-50 border-red-200">
-                <p className="text-sm text-red-700">{error}</p>
+              <div className="card p-3 bg-red-50 border-red-200" role="alert">
+                <p id={error === ACCOUNT_DELETED_TEXT ? 'upload-deleted-message' : undefined} className="text-sm text-red-700">{error}</p>
+                {error === ACCOUNT_DELETED_TEXT ? (
+                  <SignOutSessionButton autoFocus describedBy="upload-deleted-message" />
+                ) : null}
               </div>
             )}
           </>
@@ -192,6 +224,12 @@ export function ScanReceipt() {
               </div>
             )}
 
+            {state === 'preview' && (
+              <p id="upload-ready-hint" className="text-sm text-gray-600">
+                O ficheiro está selecionado. Carregue em «Carregar» para o enviar.
+              </p>
+            )}
+
             {state !== 'success' && (
               <div className="flex gap-3">
                 <button
@@ -203,8 +241,11 @@ export function ScanReceipt() {
                   Cancelar
                 </button>
                 <button
+                  ref={uploadButtonRef}
+                  disabled={error === ACCOUNT_DELETED_TEXT}
                   {...softDisabled(state === 'uploading' || uploadWait.seconds !== null)}
                   onClick={handleUpload}
+                  aria-describedby={state === 'preview' ? 'upload-ready-hint' : undefined}
                   className={clsx(
                     'btn-primary btn-lg flex-1 flex items-center justify-center gap-2',
                     state === 'uploading' && 'opacity-75'

@@ -14,7 +14,16 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 from app.core.database import Base
-from app.models import User, Document, AuditLog, VatSalesEntry, EfaturaSubject, EfaturaLink, WaitlistSignup
+from app.models import (  # noqa: F401
+    User,
+    Document,
+    AuditLog,
+    VatSalesEntry,
+    EfaturaSubject,
+    EfaturaLink,
+    WaitlistSignup,
+    DeletedAccount,
+)
 
 config = context.config
 

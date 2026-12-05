@@ -24,7 +24,7 @@ from app.api import router as api_router
 from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, add_missing_nullable_columns, engine, get_db
 from app.core.db_errors import RETRY_AFTER_SECONDS, RetryableDatabaseError, retryable
-from app.core.rate_limit import RATE_LIMITED_MESSAGE, RATE_LIMITS, limiter, retry_after_seconds
+from app.core.rate_limit import RATE_LIMITS, limiter, rate_limit_message, retry_after_seconds
 from app.core.startup import get_environment_status, run_startup_checks
 from app.services.ocr import ocr_runtime_status, resolve_ocr_backend, tesseract_gap
 from app.services.processing import read_receipt, stuck_document_ids
@@ -151,7 +151,7 @@ async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
     seconds = retry_after_seconds(request) or 60
     return create_error_response(
         code="RATE_LIMITED",
-        message=RATE_LIMITED_MESSAGE.format(seconds=seconds),
+        message=rate_limit_message(seconds),
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         headers={"Retry-After": str(seconds)},
     )

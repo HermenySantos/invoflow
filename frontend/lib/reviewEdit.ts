@@ -229,6 +229,22 @@ export function linkedRetypeBlocked(
   return !!linkedPair.document_type && chosenType !== linkedPair.document_type;
 }
 
+/** Shown while a suggestion is the next option and nothing is chosen yet. */
+export const SUGGESTED_TYPE_HINT =
+  'Tipo sugerido a partir do documento. Escolha-o na lista para confirmar.';
+
+/**
+ * Confirmation control. It starts on Por classificar. A suggestion is the
+ * next option, never the selected value, including a credit note.
+ */
+export function confirmTypeForReview(document: {
+  document_type?: string | null;
+  suggested_type?: string | null;
+}): string {
+  if (isConcreteDocumentType(document.document_type)) return document.document_type!;
+  return 'unclassified';
+}
+
 /** Prefill the review form. A suggestion never fills the type or the number. */
 export function initialReviewEdit(document: {
   vendor_name?: string | null;

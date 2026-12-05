@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Clock, Download, Loader2, X } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { SignOutConfirm } from '@/components/settings/SignOutConfirm';
 import { DeleteAccountSheet } from '@/components/settings/DeleteAccountSheet';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
@@ -43,9 +44,30 @@ function SettingsContent() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [accountStatus, setAccountStatus] = useState<'pending' | 'active' | 'deleted'>('pending');
+  const [focusDeletedSignOut, setFocusDeletedSignOut] = useState(false);
   const exportWait = useRetryCountdown();
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getDocuments({ page_size: 1 }).then(
+      () => {
+        if (!cancelled) setAccountStatus((status) => (status === 'pending' ? 'active' : status));
+      },
+      (err) => {
+        const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+        if (!cancelled) setAccountStatus((status) => (status === 'deleted' ? status : gone ? 'deleted' : 'active'));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const accountDeleted = accountStatus === 'deleted';
+  const accountReady = accountStatus !== 'pending';
 
   const exportData = async () => {
     setExporting(true);
@@ -58,7 +80,14 @@ function SettingsContent() {
       if (wait !== null) {
         exportWait.start(wait, rateLimitStatus(wait));
       } else {
-        setExportError(EXPORT_FAILED);
+        const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+        if (gone) {
+          setAccountStatus('deleted');
+          setFocusDeletedSignOut(true);
+          setExportError(null);
+        } else {
+          setExportError(EXPORT_FAILED);
+        }
       }
     } finally {
       setExporting(false);
@@ -84,15 +113,27 @@ function SettingsContent() {
           </div>
         </dl>
 
-        <button
-          type="button"
-          onClick={() => setConfirmSignOut(true)}
-          className="mt-4 w-full btn-secondary btn-md min-h-11"
+        {accountStatus === 'pending' ? (
+          <div aria-hidden="true" className="mt-4 h-11" />
+        ) : !accountDeleted ? (
+          <button
+            type="button"
+            onClick={() => setConfirmSignOut(true)}
+            className="mt-4 w-full btn-secondary px-4 py-2 text-base min-h-11"
+          >
+            Terminar sessão
+          </button>
+        ) : null}
+        <a
+          href="mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow"
+          className="mt-3 inline-flex min-h-11 items-center rounded text-sm font-medium text-[var(--ff-accent)] underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#143D32]"
         >
-          Terminar sessão
-        </button>
+          Enviar comentários
+        </a>
+        <p className="text-sm text-[var(--ff-text-muted)]">contacto@invoflow.pt</p>
       </section>
 
+      {accountReady && !accountDeleted && (
       <section aria-labelledby="data-heading">
         <h2 id="data-heading" className="sr-only">
           Dados
@@ -148,19 +189,31 @@ function SettingsContent() {
           </>
         )}
       </section>
+      )}
 
-      <section aria-labelledby="danger-heading" className="border-t border-[var(--ff-border)] pt-6">
-        <h2 id="danger-heading" className="text-sm font-semibold text-[var(--ff-danger)]">
-          Zona de perigo
-        </h2>
-        <button
-          type="button"
-          onClick={() => setDeleteOpen(true)}
-          className="mt-3 btn-ghost-danger btn-md min-h-11 -ml-4"
-        >
-          Eliminar conta
-        </button>
-      </section>
+      {accountDeleted ? (
+        <section aria-labelledby="settings-deleted-message" className="border-t border-[var(--ff-border)] pt-6">
+          <div role="alert">
+            <h2 id="settings-deleted-message" className="text-sm font-semibold text-[var(--ff-text)]">
+              {ACCOUNT_DELETED_TEXT}
+            </h2>
+            <SignOutSessionButton autoFocus={focusDeletedSignOut} describedBy="settings-deleted-message" />
+          </div>
+        </section>
+      ) : accountReady ? (
+        <section aria-labelledby="danger-heading" className="border-t border-[var(--ff-border)] pt-6">
+          <h2 id="danger-heading" className="text-sm font-semibold text-[var(--ff-danger)]">
+            Zona de perigo
+          </h2>
+          <button
+            type="button"
+            onClick={() => setDeleteOpen(true)}
+            className="mt-3 btn-ghost-danger btn-md min-h-11 -ml-4"
+          >
+            Eliminar conta
+          </button>
+        </section>
+      ) : null}
 
       {confirmSignOut && (
         <SignOutConfirm onCancel={() => setConfirmSignOut(false)} onConfirm={() => signOut('/')} />
@@ -184,7 +237,14 @@ function SettingsContent() {
       )}
 
       {deleteOpen && (
-        <DeleteAccountSheet onClose={() => setDeleteOpen(false)} onDeleted={() => signOut('/?conta=eliminada')} />
+        <DeleteAccountSheet
+          onClose={() => setDeleteOpen(false)}
+          onDelete={() => api.deleteAccount()}
+          onDeleted={() => {
+            sessionStorage.setItem('invoflow-conta-eliminada', '1');
+            signOut('/?conta=eliminada');
+          }}
+        />
       )}
     </div>
   );

@@ -1,6 +1,8 @@
+import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { LandingPage } from '@/components/landing/LandingPage';
 import { landingCopy } from '@/components/landing/copy';
+import { AccountDeletedNotice } from './AccountDeletedNotice';
 
 const pt = landingCopy.pt;
 
@@ -17,5 +19,12 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-  return <LandingPage />;
+  return (
+    <>
+      <Suspense fallback={null}>
+        <AccountDeletedNotice />
+      </Suspense>
+      <LandingPage />
+    </>
+  );
 }

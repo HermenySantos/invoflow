@@ -2,10 +2,12 @@
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 import { api, Document, AuditEntry, AuditTrailResponse } from '@/lib/api';
-import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
+import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, SUGGESTED_TYPE_HINT, confirmTypeForReview, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
+import { portugueseNifDisplay } from '@/lib/nif';
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { saveErrorMessage } from '@/lib/saveError';
@@ -116,6 +118,7 @@ export default function ReceiptDetailPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   /* Set before the first await, so a double tap sends one DELETE even before isDeleting re-renders */
   const deletingRef = useRef(false);
+  const confirmingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const saveWait = useRetryCountdown();
   const showSaveError = (err: unknown) => {
@@ -156,7 +159,7 @@ export default function ReceiptDetailPage() {
     document_type: 'unclassified',
     invoice_number: '',
   });
-  // Non-QR rows open on Por classificar. A suggestion is read-only text, not the value.
+  // A suggestion can preselect the confirm control. It stays marked until the person changes it.
   const [confirmType, setConfirmType] = useState('unclassified');
   const [acceptSeriesMismatch, setAcceptSeriesMismatch] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -245,11 +248,12 @@ export default function ReceiptDetailPage() {
         }
         setDocument(data);
         setEditData(initialReviewEdit(data));
-        setConfirmType(isConcreteDocumentType(data.document_type) ? data.document_type! : 'unclassified');
+        setConfirmType(confirmTypeForReview(data));
       } catch (err) {
         if (cancelled || seq !== loadSeq.current) return;
         setDocument(null);
-        setError('Não foi possível carregar o recibo.');
+        const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+        setError(gone ? ACCOUNT_DELETED_TEXT : 'Não foi possível carregar o recibo.');
         console.error(err);
       } finally {
         if (!cancelled && seq === loadSeq.current) setIsLoading(false);
@@ -278,7 +282,7 @@ export default function ReceiptDetailPage() {
         if (data.status === 'processing') return;
         setDocument(data);
         setEditData(initialReviewEdit(data));
-        setConfirmType(isConcreteDocumentType(data.document_type) ? data.document_type! : 'unclassified');
+        setConfirmType(confirmTypeForReview(data));
       } catch {
         // Next tick retries.
       }
@@ -385,7 +389,7 @@ export default function ReceiptDetailPage() {
   }, [document]);
 
   const handleConfirm = async () => {
-    if (!document || document.id !== routeId) return;
+    if (!document || document.id !== routeId || confirmingRef.current) return;
     const chosen = isConcreteDocumentType(document.document_type)
       ? document.document_type!
       : confirmType;
@@ -407,7 +411,8 @@ export default function ReceiptDetailPage() {
       ? { status: 'ready' as const }
       : { document_type: chosen, status: 'ready' as const };
     const confirmed = mismatch && canOverride ? { ...payload, accept_series_mismatch: true } : payload;
-    
+    confirmingRef.current = true;
+
     try {
       setIsSaving(true);
       setError(null);
@@ -419,6 +424,7 @@ export default function ReceiptDetailPage() {
       showSaveError(err);
     } finally {
       setIsSaving(false);
+      confirmingRef.current = false;
     }
   };
 
@@ -574,6 +580,27 @@ export default function ReceiptDetailPage() {
       document.at_document_type,
       document.at_invoice_number,
     );
+  const supplierNeedsConfirm =
+    !!document &&
+    document.status === 'needs_review' &&
+    typeof document.field_confidence?.vendor_name === 'number' &&
+    document.field_confidence.vendor_name < 50;
+  const awaitingSuggestion =
+    !!document &&
+    !isConcreteDocumentType(document.document_type) &&
+    isConcreteDocumentType(document.suggested_type) &&
+    !isConcreteDocumentType(confirmChosen);
+  const hintShown = !isConcreteDocumentType(confirmChosen);
+  const hintText =
+    document && isConcreteDocumentType(document.suggested_type)
+      ? SUGGESTED_TYPE_HINT
+      : 'Escolha o tipo de documento para confirmar.';
+  const confirmDescribedBy = [
+    supplierNeedsConfirm ? 'confirm-supplier-hint' : null,
+    hintShown ? 'confirm-type-hint' : null,
+  ]
+    .filter(Boolean)
+    .join(' ') || undefined;
   const detailColumns = !!document && !isLoading;
   /* The skeleton uses the same tracks, so the form does not jump when the receipt arrives. */
   const desktopColumns = isLoading || detailColumns;
@@ -639,14 +666,18 @@ export default function ReceiptDetailPage() {
             <ArrowLeft className="w-5 h-5 text-gray-600" />
           </Link>
           <h1 className="text-lg font-semibold text-gray-900">Recibo</h1>
-          <button
-            onClick={handleDeleteClick}
-            disabled={isDeleting}
-            aria-label="Remover recibo"
-            className="p-3 -mr-3 text-danger-500 touch-manipulation disabled:opacity-50"
-          >
-            {isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trash2 className="w-5 h-5" />}
-          </button>
+          {document ? (
+            <button
+              onClick={handleDeleteClick}
+              disabled={isDeleting}
+              aria-label="Remover recibo"
+              className="p-3 -mr-3 text-danger-500 touch-manipulation disabled:opacity-50"
+            >
+              {isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trash2 className="w-5 h-5" />}
+            </button>
+          ) : (
+            <span className="w-11" aria-hidden="true" />
+          )}
         </div>
       </header>
 
@@ -690,12 +721,16 @@ export default function ReceiptDetailPage() {
             </div>
           </div>
         ) : error && !document ? (
-          <div className="card p-6 text-center">
+          <div className="card p-6 text-center" role="alert">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
-            <p className="text-gray-600 mb-4">{error}</p>
-            <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
-              Tentar de novo
-            </button>
+            <p id={error === ACCOUNT_DELETED_TEXT ? 'receipt-deleted-message' : undefined} className="text-gray-600 mb-4">{error}</p>
+            {error === ACCOUNT_DELETED_TEXT ? (
+              <SignOutSessionButton describedBy="receipt-deleted-message" />
+            ) : (
+              <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
+                Tentar de novo
+              </button>
+            )}
           </div>
         ) : document ? (
           <>
@@ -881,10 +916,18 @@ export default function ReceiptDetailPage() {
                     id="edit-vendor-name"
                     type="text"
                     value={editData.vendor_name}
-                    onChange={(e) => setEditData(d => ({ ...d, vendor_name: e.target.value }))}
+                    onChange={(e) => {
+                      setEditData(d => ({ ...d, vendor_name: e.target.value }));
+                    }}
                     placeholder="Quem emitiu o recibo?"
                     className="input"
+                    aria-describedby={portugueseNifDisplay(document.vendor_nif) ? 'edit-vendor-nif' : undefined}
                   />
+                  {portugueseNifDisplay(document.vendor_nif) ? (
+                    <p id="edit-vendor-nif" className="mt-1 text-sm text-[var(--ff-text-muted)]">
+                      {portugueseNifDisplay(document.vendor_nif)!.visible}
+                    </p>
+                  ) : null}
                 </div>
 
                 <PtDateInput
@@ -989,6 +1032,14 @@ export default function ReceiptDetailPage() {
                       <p className="font-semibold text-gray-900 truncate">
                         {document.vendor_name || <span className="text-[var(--ff-text-muted)]">Não detetado</span>}
                       </p>
+                      {portugueseNifDisplay(document.vendor_nif) ? (
+                        <p className="text-sm text-[var(--ff-text-muted)]">
+                          {portugueseNifDisplay(document.vendor_nif)!.visible}
+                        </p>
+                      ) : null}
+                      {supplierNeedsConfirm ? (
+                        <p className="text-sm text-amber-800">Confirme o fornecedor.</p>
+                      ) : null}
                     </div>
                   </div>
 
@@ -1032,8 +1083,10 @@ export default function ReceiptDetailPage() {
                 {(() => {
                   const catInfo = getExpenseCategoryInfo(document.expense_category);
                   const IconComp = ICON_MAP[catInfo.icon] || Tag;
+                  const categoryLabel = document.expense_category ? catInfo.label : 'Sem categoria';
                   // aria-disabled rather than disabled: the sheet hands focus back here while the pick saves
                   return (
+                    <>
                     <button
                       onClick={() => !isSavingCategory && setShowCategoryPicker(true)}
                       aria-disabled={isSavingCategory}
@@ -1041,7 +1094,7 @@ export default function ReceiptDetailPage() {
                     >
                       <IconComp className={`w-5 h-5 ${catInfo.textColor} flex-shrink-0`} />
                       <span className={`font-medium ${catInfo.textColor} flex-1 text-left`}>
-                        {catInfo.label}
+                        {categoryLabel}
                       </span>
                       {isSavingCategory ? (
                         <Loader2 className={`w-4 h-4 ${catInfo.textColor} animate-spin`} />
@@ -1049,6 +1102,7 @@ export default function ReceiptDetailPage() {
                         <ChevronDown className={`w-4 h-4 ${catInfo.textColor}`} />
                       )}
                     </button>
+                    </>
                   );
                 })()}
 
@@ -1202,12 +1256,16 @@ export default function ReceiptDetailPage() {
 
           </>
         ) : (
-          <div className="card p-6 text-center">
+          <div className="card p-6 text-center" role="alert">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
-            <p className="text-gray-600 mb-4">{error || 'Não foi possível carregar o recibo.'}</p>
-            <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
-              Tentar de novo
-            </button>
+            <p id={error === ACCOUNT_DELETED_TEXT ? 'receipt-deleted-message' : undefined} className="text-gray-600 mb-4">{error || 'Não foi possível carregar o recibo.'}</p>
+            {error === ACCOUNT_DELETED_TEXT ? (
+              <SignOutSessionButton describedBy="receipt-deleted-message" />
+            ) : (
+              <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
+                Tentar de novo
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1293,6 +1351,12 @@ export default function ReceiptDetailPage() {
               </>
             ) : (
               <>
+              {supplierNeedsConfirm ? (
+                <p id="confirm-supplier-hint" className="mb-3 flex min-w-0 gap-1 text-sm text-amber-800">
+                  <span className="shrink-0 whitespace-nowrap">Confirme o fornecedor:</span>
+                  <span className="min-w-0 truncate font-semibold">{document.vendor_name || 'não detetado'}</span>
+                </p>
+              ) : null}
               {!isConcreteDocumentType(document.document_type) ? (
                 <div className="mb-3 space-y-2">
                   <label htmlFor="confirm-document-type" className="block text-sm font-medium text-gray-700">
@@ -1303,17 +1367,36 @@ export default function ReceiptDetailPage() {
                     value={confirmType}
                     onChange={(e) => setConfirmType(e.target.value)}
                     className="input"
+                    style={awaitingSuggestion ? { borderColor: '#92400E' } : undefined}
+                    aria-describedby={hintShown ? 'confirm-type-hint' : undefined}
                   >
                     <option value="unclassified">Por classificar</option>
-                    {DOCUMENT_TYPE_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
+                    {DOCUMENT_TYPE_OPTIONS.filter((option) => option.value === document.suggested_type).map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label} (sugerido)
+                      </option>
+                    ))}
+                    {DOCUMENT_TYPE_OPTIONS.filter((option) => option.value !== document.suggested_type).map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
                     ))}
                   </select>
-                  {document.suggested_type ? (
-                    <p className="text-sm text-[var(--ff-text-muted)]">
-                      Sugestão: {documentTypeLabel(document.suggested_type)}
-                    </p>
-                  ) : null}
+                  <p
+                    id="confirm-type-hint"
+                    className={`text-sm ${hintShown ? 'text-amber-800' : 'invisible'}`}
+                    aria-hidden={hintShown ? undefined : true}
+                  >
+                    {hintText.includes('Escolha-o') ? (
+                      <>
+                        {hintText.slice(0, hintText.indexOf('Escolha-o'))}
+                        <span className="whitespace-nowrap">Escolha-o</span>
+                        {hintText.slice(hintText.indexOf('Escolha-o') + 'Escolha-o'.length)}
+                      </>
+                    ) : (
+                      hintText
+                    )}
+                  </p>
                 </div>
               ) : null}
               {confirmSeriesMismatch ? (
@@ -1339,6 +1422,7 @@ export default function ReceiptDetailPage() {
                 {...softDisabled(isSaving || saveWait.seconds !== null)}
                 onClick={handleConfirm}
                 disabled={!isConcreteDocumentType(confirmChosen) || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
+                aria-describedby={confirmDescribedBy}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >
                 {isSaving ? (

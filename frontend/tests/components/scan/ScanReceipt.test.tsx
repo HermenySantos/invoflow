@@ -1,5 +1,8 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { AuthProvider } from '@/components/providers/AuthProvider';
+import { DEMO_AUTH_KEY } from '@/lib/demoUser';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -30,14 +33,139 @@ describe('ScanReceipt upload errors', () => {
   it('shows the server format message instead of the generic failure', async () => {
     vi.mocked(api.uploadFile).mockRejectedValue({ message: FORMAT_MESSAGE, status: 415 });
     chooseFile();
-    expect(await screen.findByText(FORMAT_MESSAGE)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(FORMAT_MESSAGE);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
+  });
+
+  it('offers to end the session when the account was deleted', async () => {
+    localStorage.setItem(DEMO_AUTH_KEY, JSON.stringify({ email: 'qa@example.com', id: 'ignored' }));
+    vi.mocked(api.uploadFile).mockRejectedValue({ status: 410, message: 'gone' });
+    render(
+      <AuthProvider>
+        <ScanReceipt />
+      </AuthProvider>,
+    );
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([1, 2, 3])], 'nota.heic', { type: 'image/heic' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+    const upload = screen.getByRole('button', { name: 'Carregar' });
+    expect(upload).toBeDisabled();
+    const signOut = screen.getByRole('button', { name: 'Terminar sessão' });
+    expect(document.getElementById('upload-deleted-message')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(signOut).toHaveAttribute('aria-describedby', 'upload-deleted-message');
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
+    expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
+
+    const callsBefore = vi.mocked(api.uploadFile).mock.calls.length;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([4, 5, 6])], 'outra.jpg', { type: 'image/jpeg' })] },
+    });
+    expect(upload).toBeDisabled();
+    expect(vi.mocked(api.uploadFile).mock.calls.length).toBe(callsBefore);
+  });
+
+  it('keeps the deleted-account message after Cancelar', async () => {
+    localStorage.setItem(DEMO_AUTH_KEY, JSON.stringify({ email: 'qa@example.com', id: 'ignored' }));
+    vi.mocked(api.uploadFile).mockRejectedValue({ status: 410, message: 'gone' });
+    render(
+      <AuthProvider>
+        <ScanReceipt />
+      </AuthProvider>,
+    );
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([1])], 'nota.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    expect(screen.getByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(document.getElementById('upload-deleted-message')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(signOut).toHaveAttribute('aria-describedby', 'upload-deleted-message');
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
+  });
+
+  it('focuses Terminar sessão on the next frame and drops the frame if it unmounts', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const cancelled: number[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      cancelled.push(id);
+    });
+    localStorage.setItem(DEMO_AUTH_KEY, JSON.stringify({ email: 'qa@example.com', id: 'ignored' }));
+    vi.mocked(api.uploadFile).mockRejectedValue({ status: 410, message: 'gone' });
+    const view = render(
+      <AuthProvider>
+        <ScanReceipt />
+      </AuthProvider>,
+    );
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([1])], 'nota.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    expect(document.activeElement).not.toBe(signOut);
+    const first = frames.length;
+    view.unmount();
+    expect(cancelled.length).toBeGreaterThan(0);
+    frames[first - 1]?.(0);
+    expect(document.activeElement).not.toBe(signOut);
+    vi.unstubAllGlobals();
+  });
+
+  it('does not move focus when Terminar sessão is not asked to', async () => {
+    render(
+      <AuthProvider>
+        <div>
+          <button type="button">Antes</button>
+          <SignOutSessionButton />
+        </div>
+      </AuthProvider>,
+    );
+    const before = screen.getByRole('button', { name: 'Antes' });
+    before.focus();
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+    });
+    expect(document.activeElement).toBe(before);
+  });
+
+  it('shows the format message when the chosen file is not an image or a PDF', async () => {
+    render(<ScanReceipt />);
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(['nota'], 'nota.txt', { type: 'text/plain' })] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Escolha uma imagem ou PDF.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
   it('keeps the generic message when the upload fails for another reason', async () => {
     vi.mocked(api.uploadFile).mockRejectedValue(new Error('Failed to upload file'));
     chooseFile();
-    expect(await screen.findByText('O carregamento falhou. Tente outra vez.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('O carregamento falhou. Tente outra vez.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 });
 
@@ -158,6 +286,19 @@ describe('ScanReceipt keeps one 429 region on /scan (ARIA22, QA S-1)', () => {
     await waitFor(() => expect(region).toHaveTextContent('dentro de 2 s'));
     expect(getRateLimitRegion()).toBe(region);
     expectRegionSays(region, 'O ficheiro continua selecionado.');
+  });
+});
+
+describe('ScanReceipt after a file is chosen', () => {
+  it('says to press Carregar, instead of starting the upload on its own', () => {
+    render(<ScanReceipt />);
+    const input = document.querySelector('input[type="file"][accept="image/*,application/pdf"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([new Uint8Array([1])], 'nota.png', { type: 'image/png' })] } });
+    const hint = screen.getByText('O ficheiro está selecionado. Carregue em «Carregar» para o enviar.');
+    const upload = screen.getByRole('button', { name: 'Carregar' });
+    expect(upload).toHaveAccessibleDescription(hint.textContent);
+    expect(document.activeElement).toBe(upload);
+    expect(api.uploadFile).not.toHaveBeenCalled();
   });
 });
 

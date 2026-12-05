@@ -112,6 +112,8 @@ class Settings(BaseSettings):
     rate_limit_efatura: str = "5/minute"
     # Whole-account export reads every receipt file the user owns.
     rate_limit_account_export: str = "2/minute;10/hour"
+    # Account erasure. A retry after a failed sign-in delete still fits.
+    rate_limit_account_delete: str = "3/hour"
     # Public readiness check; it runs a database query, so cap it per IP.
     rate_limit_health: str = "30/minute"
     # Public waitlist signup. Per client address, in this process's memory.
@@ -140,6 +142,7 @@ class Settings(BaseSettings):
         "rate_limit_export",
         "rate_limit_efatura",
         "rate_limit_account_export",
+        "rate_limit_account_delete",
         "rate_limit_health",
         "rate_limit_waitlist",
     )

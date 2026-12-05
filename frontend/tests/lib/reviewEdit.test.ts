@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SERIES_MISMATCH_DETAIL,
+  confirmTypeForReview,
   documentTypeLabel,
   initialReviewEdit,
   invoiceSeriesPrefix,
@@ -74,6 +75,16 @@ describe('documentTypeLabel', () => {
     expect(documentTypeLabel('ND')).toBe('Nota de débito');
     expect(documentTypeLabel(null)).toBe('Por classificar');
     expect(documentTypeLabel('unclassified')).toBe('Por classificar');
+  });
+});
+
+describe('confirmTypeForReview', () => {
+  it('starts on Por classificar and does not preselect a suggestion', () => {
+    expect(confirmTypeForReview({ document_type: 'unclassified', suggested_type: 'FS' })).toBe('unclassified');
+    expect(confirmTypeForReview({ document_type: null, suggested_type: 'FT' })).toBe('unclassified');
+    expect(confirmTypeForReview({ document_type: 'unclassified', suggested_type: 'NC' })).toBe('unclassified');
+    expect(confirmTypeForReview({ document_type: 'unclassified', suggested_type: null })).toBe('unclassified');
+    expect(confirmTypeForReview({ document_type: 'NC', suggested_type: 'FT' })).toBe('NC');
   });
 });
 

@@ -265,7 +265,8 @@ describe('privacy notice', () => {
     expect(screen.queryByText(/a confirmar/)).not.toBeInTheDocument();
     expect(screen.getByText('Nome: Hermenegildo Jerónimo dos Santos')).toBeInTheDocument();
     expect(screen.getByText('Morada e NIF disponibilizados mediante pedido')).toBeInTheDocument();
-    expect(screen.getAllByText('hermeny7@hotmail.com').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('contacto@invoflow.pt').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('hermeny7@hotmail.com')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Transferências internacionais' })).toBeInTheDocument();
     expect(screen.getByText(/EU-US Data Privacy Framework/)).toBeInTheDocument();
     expect(screen.getAllByText(/incluindo NIFs/).length).toBeGreaterThanOrEqual(1);
@@ -323,7 +324,7 @@ describe('privacy notice', () => {
     expect(screen.getByText(/keeps them for 10 years/)).toBeInTheDocument();
   });
 
-  it('does not add an IP item to the waitlist list or restore contacto@invoflow.pt', () => {
+  it('does not add an IP item to the waitlist list; contact is contacto@invoflow.pt', () => {
     render(<PrivacyPage />);
 
     const heading = screen.getByRole('heading', { name: 'Lista de espera' });
@@ -333,8 +334,8 @@ describe('privacy notice', () => {
     expect(list).not.toHaveTextContent(/endereço IP/i);
     const removal = screen.getByText(/Não há uma forma automática de sair da lista/);
     expect(removal).not.toHaveTextContent(/contacto@invoflow\.pt/);
-    expect(screen.queryByText(/contacto@invoflow\.pt/)).not.toBeInTheDocument();
-    expect(screen.getAllByText('hermeny7@hotmail.com').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('contacto@invoflow.pt').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('hermeny7@hotmail.com')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
     const enHeading = screen.getByRole('heading', { name: 'Waitlist' });
@@ -343,6 +344,7 @@ describe('privacy notice', () => {
     expect(enList).not.toHaveTextContent(/\bIP\b/);
     const enRemoval = screen.getByText(/no automated way to leave the list/i);
     expect(enRemoval).not.toHaveTextContent(/contacto@invoflow\.pt/);
-    expect(screen.queryByText(/contacto@invoflow\.pt/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('contacto@invoflow.pt').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('hermeny7@hotmail.com')).not.toBeInTheDocument();
   });
 });

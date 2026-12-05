@@ -483,28 +483,37 @@ async function withChrome<T>(run: (session: {
   measure: (url: string, width: number, height?: number) => Promise<Probe>;
   open: (url: string, width: number, height?: number) => Promise<Probe>;
 }) => Promise<T>) {
+  const env = { ...process.env };
+  // A broken session-bus address makes Chrome retry D-Bus and miss the 8s port wait.
+  delete env.DBUS_SESSION_BUS_ADDRESS;
   const chrome = spawn(CHROME!, [
     '--headless=new',
     '--disable-gpu',
     '--no-sandbox',
     '--disable-dev-shm-usage',
     '--hide-scrollbars',
+    '--no-first-run',
     '--force-device-scale-factor=1',
     `--user-data-dir=/tmp/invoflow-waitlist-${process.pid}-${Date.now()}`,
     '--remote-debugging-port=0',
     'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  ], { stdio: ['ignore', 'pipe', 'pipe'], env });
   let log = '';
   const browserWs = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`chrome did not open a debugging port\n${log}`)), 8000);
-    chrome.stderr.on('data', (chunk) => {
-      log += chunk;
+    const timer = setTimeout(() => {
+      chrome.kill();
+      reject(new Error(`chrome did not open a debugging port\n${log}`));
+    }, 20000);
+    const watch = (chunk: Buffer) => {
+      log += chunk.toString();
       const match = log.match(/DevTools listening on (ws:\/\/\S+)/);
       if (match) {
         clearTimeout(timer);
         resolve(match[1]);
       }
-    });
+    };
+    chrome.stderr.on('data', watch);
+    chrome.stdout.on('data', watch);
   });
   const debugPort = new URL(browserWs).port;
   const target = await httpJson(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent('about:blank')}`, 'PUT') as { webSocketDebuggerUrl: string };
