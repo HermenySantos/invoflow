@@ -74,6 +74,25 @@ def test_under_the_limit_every_request_goes_through(client: TestClient, small_li
         assert post_vat(client, headers, month).status_code == 201
 
 
+def test_retry_after_61_locks_for_61_seconds_and_the_sentence_says_2_minutos(
+    client: TestClient, small_limits, monkeypatch
+):
+    monkeypatch.setattr("app.main.retry_after_seconds", lambda request: 61)
+    headers = user()
+    for month in range(1, LIMIT + 1):
+        post_vat(client, headers, month)
+
+    response = post_vat(client, headers, 12)
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "61"
+    body = response.json()
+    assert body["detail"] == "Demasiados pedidos. Aguarde 2 minutos e tente novamente."
+    assert body["error"]["message"] == body["detail"]
+    assert "120" not in response.headers["Retry-After"]
+    assert "61 segundos" not in body["detail"]
+
+
 def test_over_the_limit_is_429_with_retry_after_and_no_internals(client: TestClient, small_limits):
     headers = user()
     for month in range(1, LIMIT + 1):

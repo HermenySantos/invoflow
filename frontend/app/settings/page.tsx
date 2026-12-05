@@ -18,6 +18,27 @@ const EXPORT_FAILED = 'Não foi possível exportar os seus dados. Tente novament
 
 /** A hung account check gives up and shows the normal page, the same as a failed check. */
 const ACCOUNT_STATUS_TIMEOUT_MS = 8000;
+/** A fast check must not flash the spinner. It stays invisible until this delay. */
+const PENDING_SPINNER_DELAY_MS = 300;
+
+function PendingSignOutSlot() {
+  const [spinnerVisible, setSpinnerVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSpinnerVisible(true), PENDING_SPINNER_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div
+      aria-hidden="true"
+      className="mt-4 flex h-11 w-full items-center justify-center rounded-md border border-[var(--ff-border)]"
+    >
+      <Loader2
+        className={`h-4 w-4 animate-spin text-gray-900 motion-reduce:animate-none ${spinnerVisible ? '' : 'opacity-0'}`}
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
 
 function focusIsExportOrBody(active: Element | null, exportButton: HTMLElement | null): boolean {
   if (active == null || active === document.body || active === document.documentElement) return true;
@@ -129,9 +150,7 @@ function SettingsContent() {
         </dl>
 
         {accountStatus === 'pending' ? (
-          <div aria-hidden="true" className="mt-4 flex h-11 items-center">
-            <Loader2 className="h-5 w-5 animate-spin text-[var(--ff-text-muted)]" />
-          </div>
+          <PendingSignOutSlot />
         ) : !accountDeleted ? (
           <button
             type="button"
@@ -174,7 +193,7 @@ function SettingsContent() {
               ) : (
                 <>
                   {exporting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   ) : (
                     <Download className="w-4 h-4" aria-hidden="true" />
                   )}

@@ -7,18 +7,6 @@ const DETAIL_WAIT = /Aguarde (\d+) s/;
 const DETAIL_SECONDS = /Aguarde (\d+) segundos?/;
 const DETAIL_MINUTES = /Aguarde (\d+) minutos?/;
 
-/**
- * Seconds the UI may claim for a real wait of `seconds`.
- * Under a minute the claim is the next whole second. From one minute up it is the
- * next whole minute, so the claim is never shorter than the real wait (61s → 120s).
- */
-export function statedWaitSeconds(seconds: number): number {
-  if (!Number.isFinite(seconds) || seconds <= 0) return seconds;
-  const whole = Math.ceil(seconds);
-  if (whole < 60) return whole;
-  return Math.ceil(whole / 60) * 60;
-}
-
 /** Seconds from a Retry-After value: delay-seconds or an HTTP-date (RFC 9110 §10.2.3). */
 export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | null {
   if (!value) return null;
@@ -34,23 +22,24 @@ export function parseRetryAfter(value: string | null | undefined, now: number = 
 }
 
 /**
- * Seconds to wait before retrying a rate-limited request, or null when `err` is not a 429.
- * Reads `retryAfter` (the Retry-After header), then "Aguarde N segundo(s)", "Aguarde N minuto(s)", or "Aguarde N s".
+ * Seconds the control stays locked, or null when `err` is not a 429.
+ * Retry-After wins and is not rounded up to a minute: a 61s header locks for 61s
+ * even when the sentence says "2 minutos". With no header, the sentence is read as written.
  */
 export function rateLimitWait(err: unknown): number | null {
   if (typeof err !== 'object' || err === null) return null;
   const { status, retryAfter, message } = err as { status?: unknown; retryAfter?: unknown; message?: unknown };
   if (status !== 429) return null;
   if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
-    return statedWaitSeconds(retryAfter);
+    return Math.ceil(retryAfter);
   }
   if (typeof message === 'string') {
     const spelled = DETAIL_SECONDS.exec(message)?.[1];
-    if (spelled && Number(spelled) > 0) return statedWaitSeconds(Number(spelled));
+    if (spelled && Number(spelled) > 0) return Number(spelled);
     const minutes = DETAIL_MINUTES.exec(message)?.[1];
-    if (minutes && Number(minutes) > 0) return statedWaitSeconds(Number(minutes) * 60);
+    if (minutes && Number(minutes) > 0) return Number(minutes) * 60;
     const seconds = DETAIL_WAIT.exec(message)?.[1];
-    if (seconds && Number(seconds) > 0) return statedWaitSeconds(Number(seconds));
+    if (seconds && Number(seconds) > 0) return Number(seconds);
   }
   return RATE_LIMIT_FALLBACK_SECONDS;
 }

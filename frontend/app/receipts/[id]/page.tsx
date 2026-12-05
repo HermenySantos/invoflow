@@ -1298,8 +1298,8 @@ export default function ReceiptDetailPage() {
             <RateLimitNotice message={saveWait.message} className="mb-3" />
             {/* Keep the amounts in view next to the action that confirms them */}
             {!isEditing && (
-              <dl className="flex justify-between text-sm mb-3" aria-label="Valores do recibo">
-                <div className="flex gap-1.5">
+              <dl className="flex justify-between text-sm" aria-label="Valores do recibo">
+                <div className={`flex gap-1.5${document.status === 'ready' ? '' : ' mb-3'}`}>
                   <dt className="text-[var(--ff-text-muted)]">Total</dt>
                   <dd className="font-semibold text-gray-900">{formatCurrency(document.gross_amount)}</dd>
                 </div>

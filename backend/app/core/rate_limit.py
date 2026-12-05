@@ -15,10 +15,11 @@ from app.core.config import get_settings
 settings = get_settings()
 
 def rate_limit_message(seconds: int) -> str:
-    """Whole minutes from one minute up, rounded up.
+    """Sentence only. The Retry-After header stays `seconds`.
 
-    61 seconds is "2 minutos", never "1 minuto": the text is never a shorter wait
-    than `seconds`. Under a minute the text stays in seconds, which matches exactly.
+    From one minute up the sentence uses whole minutes, rounded up, so 61 is
+    "2 minutos" and never "1 minuto". The lock itself is still 61 seconds.
+    Under a minute the sentence stays in seconds and matches exactly.
     """
     if seconds >= 60:
         minutes = math.ceil(seconds / 60)

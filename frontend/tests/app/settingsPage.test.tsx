@@ -233,6 +233,7 @@ describe('Exportar os meus dados', () => {
     button.focus();
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    expect(button.querySelector('.animate-spin')).toHaveClass('motion-reduce:animate-none', 'h-4', 'w-4');
     expectHeld(button);
     fireEvent.click(button);
     const exportCalls = vi.mocked(global.fetch).mock.calls.filter((call) => String(call[0]).includes('/api/account/export'));
@@ -308,20 +309,48 @@ describe('Exportar os meus dados', () => {
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
   });
 
-  it('shows a spinner in the sign-out slot, marked busy, while the account check is pending', async () => {
-    vi.mocked(global.fetch).mockReturnValue(new Promise(() => {}));
-    signInDemo();
-    renderSettings();
+  it('holds a button-sized slot while the account check is pending, and shows its spinner only after 300ms', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(global.fetch).mockReturnValue(new Promise(() => {}));
+      signInDemo();
+      renderSettings();
+      await act(async () => {
+        await Promise.resolve();
+      });
 
-    expect(await screen.findByText('ana@empresa.pt')).toBeInTheDocument();
-    const account = document.getElementById('account-heading')?.closest('section');
-    expect(account).toHaveAttribute('aria-busy', 'true');
-    const placeholder = document.querySelector('div.mt-4.h-11');
-    expect(placeholder).not.toBeNull();
-    expect(placeholder).toHaveAttribute('aria-hidden', 'true');
-    expect(placeholder?.querySelector('.animate-spin')).not.toBeNull();
-    expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+      const account = document.getElementById('account-heading')?.closest('section');
+      expect(account).toHaveAttribute('aria-busy', 'true');
+      const placeholder = document.querySelector('div.mt-4.h-11');
+      expect(placeholder).not.toBeNull();
+      expect(placeholder).toHaveAttribute('aria-hidden', 'true');
+      expect(placeholder).toHaveClass(
+        'mt-4',
+        'flex',
+        'h-11',
+        'w-full',
+        'items-center',
+        'justify-center',
+        'rounded-md',
+        'border',
+        'border-[var(--ff-border)]',
+      );
+      const spinner = placeholder?.querySelector('.animate-spin');
+      expect(spinner).not.toBeNull();
+      expect(spinner).toHaveClass('h-4', 'w-4', 'text-gray-900', 'opacity-0', 'motion-reduce:animate-none');
+      expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
+
+      await act(async () => {
+        vi.advanceTimersByTime(299);
+      });
+      expect(spinner).toHaveClass('opacity-0');
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(spinner).not.toHaveClass('opacity-0');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows the normal page when the account check does not answer, and a late 410 does not replace it', async () => {
