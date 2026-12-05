@@ -151,7 +151,10 @@ export function ScanReceipt() {
           <>
             {error && (
               <div className="card p-3 bg-red-50 border-red-200" role="alert">
-                <p className="text-sm text-red-700">{error}</p>
+                <p id={error === ACCOUNT_DELETED_TEXT ? 'upload-deleted-message' : undefined} className="text-sm text-red-700">{error}</p>
+                {error === ACCOUNT_DELETED_TEXT ? (
+                  <SignOutSessionButton autoFocus describedBy="upload-deleted-message" />
+                ) : null}
               </div>
             )}
             {/* On a short screen (phone in landscape) the tile is a row, so it and 'Carregar PDF ou foto' fit above the nav */}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Clock, Download, Loader2, X } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -49,6 +49,17 @@ function SettingsContent() {
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
 
+  useEffect(() => {
+    let cancelled = false;
+    api.getDocuments({ page_size: 1 }).catch((err) => {
+      const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+      if (!cancelled && gone) setAccountDeleted(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const exportData = async () => {
     setExporting(true);
     setExportError(null);
@@ -61,8 +72,12 @@ function SettingsContent() {
         exportWait.start(wait, rateLimitStatus(wait));
       } else {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
-        if (gone) setAccountDeleted(true);
-        setExportError(gone ? ACCOUNT_DELETED_TEXT : EXPORT_FAILED);
+        if (gone) {
+          setAccountDeleted(true);
+          setExportError(null);
+        } else {
+          setExportError(EXPORT_FAILED);
+        }
       }
     } finally {
       setExporting(false);
@@ -88,13 +103,15 @@ function SettingsContent() {
           </div>
         </dl>
 
-        <button
-          type="button"
-          onClick={() => setConfirmSignOut(true)}
-          className="mt-4 w-full btn-secondary btn-md min-h-11"
-        >
-          Terminar sessão
-        </button>
+        {!accountDeleted && (
+          <button
+            type="button"
+            onClick={() => setConfirmSignOut(true)}
+            className="mt-4 w-full btn-secondary btn-md min-h-11"
+          >
+            Terminar sessão
+          </button>
+        )}
         <a
           href="mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow"
           className="mt-3 inline-flex min-h-11 items-center rounded text-sm font-medium text-[var(--ff-accent)] underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#143D32]"
@@ -104,6 +121,7 @@ function SettingsContent() {
         <p className="text-sm text-[var(--ff-text-muted)]">contacto@invoflow.pt</p>
       </section>
 
+      {!accountDeleted && (
       <section aria-labelledby="data-heading">
         <h2 id="data-heading" className="sr-only">
           Dados
@@ -159,13 +177,14 @@ function SettingsContent() {
           </>
         )}
       </section>
+      )}
 
       {accountDeleted ? (
-        <section aria-labelledby="deleted-account-heading" className="border-t border-[var(--ff-border)] pt-6">
-          <h2 id="deleted-account-heading" className="text-sm font-semibold text-[var(--ff-text)]">
+        <section aria-labelledby="settings-deleted-message" className="border-t border-[var(--ff-border)] pt-6">
+          <h2 id="settings-deleted-message" role="alert" className="text-sm font-semibold text-[var(--ff-text)]">
             {ACCOUNT_DELETED_TEXT}
           </h2>
-          <SignOutSessionButton />
+          <SignOutSessionButton describedBy="settings-deleted-message" />
         </section>
       ) : (
         <section aria-labelledby="danger-heading" className="border-t border-[var(--ff-border)] pt-6">

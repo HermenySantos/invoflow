@@ -914,9 +914,9 @@ function ErrorCard({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
     <div className="card p-6 text-center" role="alert">
       <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
-      <p className="text-gray-600">{error}</p>
+      <p id={error === ACCOUNT_DELETED_TEXT ? 'summary-deleted-message' : undefined} className="text-gray-600">{error}</p>
       {error === ACCOUNT_DELETED_TEXT ? (
-        <SignOutSessionButton />
+        <SignOutSessionButton describedBy="summary-deleted-message" />
       ) : (
         <button onClick={onRetry} className="btn-secondary btn-md mt-4">
           Tentar novamente

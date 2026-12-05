@@ -34,23 +34,6 @@ NIF_LABELED = re.compile(
     re.IGNORECASE,
 )
 CUSTOMER_LABEL = re.compile(r"cliente|adquirente|consumidor|customer", re.IGNORECASE)
-# A section heading, not "Contribuinte 500829993" (that line is the issuer)
-# and not a brand such as "Exmo Café".
-_BUYER_HEADER = re.compile(
-    r"(?i)^(?:dados do cliente|caro cliente)\b\s*$"
-    r"|^(?:cliente|adquirente|consumidor|customer)\s*:"
-    r"|^(?:cliente|adquirente|consumidor|customer)\s*$"
-    r"|^para\s*:"
-    r"|^nif do cliente\b"
-    r"|^contribuinte cliente\b"
-    r"|^contribuinte\s*$"
-    r"|^exm[oa]s?(?:\s+(?:srs?|sras?|senhor(?:es)?|senhoras?|clientes?))?(?:\s+\S+){0,4}\s*$"
-    r"|^(?:sr|sra)\s+[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ][\w'’.-]*"
-)
-_BUYER_FOOTER = re.compile(r"(?i)obrigad|bem[\s-]?vind")
-_BUYER_WINDOW = 4
-_SELLER_HEADER = re.compile(r"(?i)^(?:fornecedor|emitente|vendedor)\b")
-_SELLER_WORD = re.compile(r"(?i)\b(?:fornecedor|emitente|vendedor)\b")
 NIF_BARE = re.compile(r"\b(?:PT)?(\d{9})\b")
 DATE_DMY = re.compile(
     r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\b"
@@ -302,184 +285,40 @@ def _normalise_separators(number: str) -> str:
     return f"{integer}.{decimals}"
 
 
-_FOOTER_LINE = re.compile(
-    r"(?i)processado por|programa certificado|software certificado|emitido por programa|\batcud\b"
-)
-_TOTAL_LINE = re.compile(r"(?i)^\s*total\b")
-_SELLER_SECTION = re.compile(r"(?i)^\s*(?:fornecedor|emitente|vendedor)\b")
 def extract_portuguese_nif(text: str) -> Optional[str]:
-    """Issuer NIF from one pass over blocks. A buyer-block NIF is never returned."""
+    """The issuer NIF, using the same choice as main.
+
+    A labelled NIF wins. A label that names the buyer is skipped. A bare
+    number is used only when no labelled issuer NIF was found.
+    """
     if not text:
         return None
-    hits = _nif_hits(text)
-    header = [hit for hit in hits if hit[0] == "seller"]
-    if header:
-        return header[0][1]
-    footer = [hit for hit in hits if hit[0] == "footer"]
-    if footer:
-        return footer[0][1]
+    customer_nifs: set[str] = set()
+    vendor_nif: Optional[str] = None
+    for labeled in NIF_LABELED.finditer(text):
+        digits = re.sub(r"\D", "", labeled.group(1))
+        if not _looks_like_nif(digits):
+            continue
+        if _is_customer_label(text, labeled.start()):
+            customer_nifs.add(digits)
+        elif vendor_nif is None:
+            vendor_nif = digits
+    if vendor_nif:
+        return vendor_nif
+    for match in NIF_BARE.finditer(text):
+        digits = match.group(1)
+        if digits not in customer_nifs and _looks_like_nif(digits):
+            return digits
     return None
 
 
-def _normalise_buyer_line(line: str) -> str:
-    """One form for the salutation spellings, including common OCR slips."""
-    text = re.sub(r"(?i)\((?:s|a|os|as)\)", "", line)
-    text = re.sub(r"(?i)(?<=exm)a?\.?\s*[º°]", "o", text)
-    text = re.sub(r"(?i)(?<=exm)a\.?\s*ª", "a", text)
-    text = text.replace("º", "o").replace("ª", "a").replace("°", "o")
-    text = re.sub(r"(?i)exrnos", "exmos", text)
-    text = re.sub(r"(?i)exrno", "exmo", text)
-    text = re.sub(r"(?i)exm0", "exmo", text)
-    text = re.sub(r"(?i)cl[1í]ente", "cliente", text)
-    text = re.sub(r"(?i)excelent[ií]ssim[oa]s?", "exmo", text)
-    text = re.sub(r"(?i)\bex\s*\.\s*m([oa]s?)\b", r"exm\1", text)
-    text = re.sub(r"(?i)\bexm\s*\.\s*([oa]s?)\b", r"exm\1", text)
-    text = text.replace(".", " ")
-    return re.sub(r"\s+", " ", text).strip()
+def _is_customer_label(text: str, start: int) -> bool:
+    """True when the words just before a NIF label name the buyer, not the seller."""
+    line_start = text.rfind("\n", 0, start) + 1
+    before = text[max(line_start, start - 30) : start]
+    before = re.split(r"[/|;]", before)[-1]
+    return bool(CUSTOMER_LABEL.search(before))
 
-
-def _is_buyer_header_line(line: str) -> bool:
-    if not line or _BUYER_FOOTER.search(line):
-        return False
-    normalised_prefix = _normalise_buyer_line(line)
-    explicit = bool(re.match(r"(?i)^(?:cliente|adquirente|consumidor|customer|para|exm)", normalised_prefix))
-    if _COMPANY_SUFFIX.search(line) and not explicit:
-        return False
-    normalised = _normalise_buyer_line(line)
-    if not _BUYER_HEADER.match(normalised):
-        return False
-    # "Exmo Café" is a shop. A salutation continues with Sr, Senhor or a person.
-    if re.match(r"(?i)^exm[oa]", normalised) and not re.match(
-        r"(?i)^exm[oa]s?(?:\s+(?:srs?|sras?|senhor(?:es)?|senhoras?|clientes?|drs?|dras?))?\s*$"
-        r"|^(?:exm[oa]s?\s+(?:srs?|sras?)\b)",
-        normalised,
-    ):
-        return False
-    return True
-
-
-def _sr_tokens(line: str) -> list[str]:
-    """Name tokens after Sr. or Sra. Empty when the line is not that title."""
-    match = re.match(r"(?i)^(sr|sra)\s+(.+)$", _normalise_buyer_line(line))
-    if not match:
-        return []
-    return [token for token in match.group(2).split() if token]
-
-
-def _non_footer_indexes(lines: list[str]) -> set[int]:
-    """Lines before the totals or the software-certification footer."""
-    keep: set[int] = set()
-    for index, line in enumerate(lines):
-        if _FOOTER_LINE.search(line) or _TOTAL_LINE.match(line.strip()):
-            break
-        keep.add(index)
-    return keep
-
-
-def _buyer_start_indexes(lines: list[str]) -> set[int]:
-    """Where a buyer block opens.
-
-    Sr./Sra. at the top of the page is the shop when it owns the only header
-    NIF, or when a later heading names the buyer. Sr. João after the shop
-    name, or Sr. João Silva with another NIF below, is the buyer.
-    """
-    header = _non_footer_indexes(lines)
-    def header_nifs_after(index: int) -> int:
-        count = 0
-        for later in range(index + 1, len(lines)):
-            if later not in header:
-                continue
-            count += sum(1 for match in NIF_BARE.finditer(lines[later]) if _looks_like_nif(match.group(1)))
-        return count
-
-    non_sr = [
-        index for index, line in enumerate(lines)
-        if index in header and _is_buyer_header_line(line) and not _sr_tokens(line)
-    ]
-    sr_lines = [
-        index for index, line in enumerate(lines)
-        if index in header and _sr_tokens(line) and _is_buyer_header_line(line)
-    ]
-    starts = set(non_sr)
-    first_content = next((index for index, raw in enumerate(lines) if raw.strip()), None)
-    for index in sr_lines:
-        later_heading = any(other > index for other in non_sr) or any(other > index for other in sr_lines)
-        if later_heading:
-            continue
-        if first_content == index and header_nifs_after(index) < 2:
-            continue
-        if header_nifs_after(index) >= 1:
-            starts.add(index)
-    return starts
-
-
-def _line_blocks(lines: list[str]) -> list[str]:
-    """seller, buyer, or footer. A blank line or the buyer's NIF line closes the block."""
-    starts = _buyer_start_indexes(lines)
-    blocks: list[str] = []
-    mode = "seller"
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped:
-            blocks.append(mode)
-            continue
-        if _FOOTER_LINE.search(stripped):
-            mode = "footer"
-        elif index in starts:
-            mode = "buyer"
-        elif _TOTAL_LINE.match(stripped):
-            mode = "footer"
-        elif mode == "buyer" and _SELLER_SECTION.match(_normalise_buyer_line(stripped)):
-            mode = "seller"
-        blocks.append(mode)
-        # The buyer's own NIF line closes the block. A phone number does not.
-        labelled_nif = bool(re.search(r"(?i)\b(?:nif|nipc|contribuinte)\b", stripped) and re.search(r"\b\d{9}\b", stripped))
-        valid_nif = any(_looks_like_nif(match.group(1)) for match in NIF_BARE.finditer(stripped))
-        if mode == "buyer" and (labelled_nif or valid_nif):
-            mode = "seller"
-    return blocks
-
-
-def _nearer_role(segment: str) -> Optional[str]:
-    """The last buyer or seller word in the text just before a NIF."""
-    role: Optional[str] = None
-    for match in re.finditer(
-        r"(?i)emitente|fornecedor|vendedor|nipc|contribuinte|cliente|adquirente|consumidor",
-        _normalise_buyer_line(segment),
-    ):
-        word = match.group(0).lower()
-        role = "buyer" if word in {"cliente", "adquirente", "consumidor"} else "seller"
-    return role
-
-
-def _nif_hits(text: str) -> list[tuple[str, str]]:
-    """(role, nif) in reading order. role is seller, buyer, or footer.
-
-    NIPC and Contribuinte are issuer evidence only outside a buyer block.
-    Emitente / Fornecedor on the same line still names the issuer (N-10).
-    """
-    lines = text.splitlines()
-    blocks = _line_blocks(lines)
-    hits: list[tuple[str, str]] = []
-    for line, block in zip(lines, blocks):
-        previous = 0
-        for match in NIF_BARE.finditer(line):
-            digits = match.group(1)
-            if not _looks_like_nif(digits):
-                continue
-            segment = line[previous:match.start()]
-            previous = match.end()
-            nearer = _nearer_role(segment)
-            seller_word = bool(re.search(r"(?i)emitente|fornecedor|vendedor", segment))
-            if seller_word and nearer == "seller":
-                hits.append(("seller", digits))
-            elif nearer == "buyer" or block == "buyer":
-                hits.append(("buyer", digits))
-            elif block == "footer":
-                hits.append(("footer", digits))
-            else:
-                hits.append(("seller", digits))
-    return hits
 
 
 def _nif_prefix_ok(nif: str) -> bool:

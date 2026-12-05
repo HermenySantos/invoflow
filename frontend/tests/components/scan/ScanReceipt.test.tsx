@@ -88,7 +88,44 @@ describe('ScanReceipt upload errors', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
     expect(screen.getByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(signOut).toHaveAttribute('aria-describedby', 'upload-deleted-message');
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
+  });
+
+  it('focuses Terminar sessão on the next frame and drops the frame if it unmounts', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const cancelled: number[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      cancelled.push(id);
+    });
+    localStorage.setItem(DEMO_AUTH_KEY, JSON.stringify({ email: 'qa@example.com', id: 'ignored' }));
+    vi.mocked(api.uploadFile).mockRejectedValue({ status: 410, message: 'gone' });
+    const view = render(
+      <AuthProvider>
+        <ScanReceipt />
+      </AuthProvider>,
+    );
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([1])], 'nota.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    expect(document.activeElement).not.toBe(signOut);
+    const first = frames.length;
+    view.unmount();
+    expect(cancelled.length).toBeGreaterThan(0);
+    frames[first - 1]?.(0);
+    expect(document.activeElement).not.toBe(signOut);
+    vi.unstubAllGlobals();
   });
 
   it('does not move focus when Terminar sessão is not asked to', async () => {

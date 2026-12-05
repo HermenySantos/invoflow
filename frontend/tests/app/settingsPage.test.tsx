@@ -112,8 +112,9 @@ describe('/settings', () => {
     const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
     expect(exportButton).toBeDisabled();
     expect(exportButton).toHaveAccessibleDescription('Disponível em breve');
+    const before = vi.mocked(global.fetch).mock.calls.length;
     fireEvent.click(exportButton);
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(vi.mocked(global.fetch).mock.calls.length).toBe(before);
   });
 
   it('keeps account deletion on step 1 unless NEXT_PUBLIC_ACCOUNT_DELETE=1', async () => {
@@ -224,13 +225,14 @@ describe('Exportar os meus dados', () => {
     await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
     expectHeld(button);
     fireEvent.click(button);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const exportCalls = vi.mocked(global.fetch).mock.calls.filter((call) => String(call[0]).includes('/api/account/export'));
+    expect(exportCalls).toHaveLength(1);
     // Its own polite status, separate from (not nested in) the always-mounted 429 region.
     const busyStatus = screen.getByText('A preparar o ficheiro…').closest('[role="status"]');
     expect(busyStatus).not.toBeNull();
     expect(busyStatus).not.toHaveAttribute('data-testid', 'rate-limit-region');
     expect(getRateLimitRegion()).not.toContainElement(busyStatus as HTMLElement);
-    const [url, init] = vi.mocked(global.fetch).mock.calls[0];
+    const [url, init] = exportCalls[0];
     expect(url).toBe('/api/account/export');
     expect((init as RequestInit).headers).toEqual({ 'X-Mock-User-Id': expect.stringMatching(/^demo-/) });
 
@@ -244,21 +246,21 @@ describe('Exportar os meus dados', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('says the account was deleted when the export is refused', async () => {
+  it('says the account was deleted when the account is already gone', async () => {
     vi.mocked(global.fetch).mockResolvedValue(new Response('{}', { status: 410 }));
     signInDemo();
     renderSettings();
-
-    await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Exportar os meus dados' }));
-    });
 
     const alert = await screen.findByRole('alert');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(alert).toHaveTextContent('A sua conta foi eliminada.');
     expect(alert).not.toHaveTextContent('Tente novamente');
     expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Terminar sessão' }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+    const signOut = screen.getAllByRole('button', { name: 'Terminar sessão' });
+    expect(signOut).toHaveLength(1);
+    expect(signOut[0]).toHaveAttribute('aria-describedby', 'settings-deleted-message');
+    expect(document.getElementById('settings-deleted-message')).toHaveTextContent('A sua conta foi eliminada.');
   });
 
   it('shows an error toast when the export fails, and clears it on Fechar', async () => {
@@ -284,6 +286,12 @@ describe('Exportar os meus dados', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       vi.mocked(global.fetch)
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
         .mockResolvedValueOnce(
           new Response(
             JSON.stringify({ detail: 'Demasiados pedidos. Aguarde 50 s e tente novamente.', error: { code: 'RATE_LIMITED' } }),

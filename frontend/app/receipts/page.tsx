@@ -265,9 +265,9 @@ export default function ReceiptsPage() {
               className="w-12 h-12 text-danger-500 mx-auto mb-3"
               aria-hidden="true"
             />
-            <p className="text-gray-600">{error}</p>
+            <p id={error === ACCOUNT_DELETED_TEXT ? 'receipts-deleted-message' : undefined} className="text-gray-600">{error}</p>
             {error === ACCOUNT_DELETED_TEXT ? (
-              <SignOutSessionButton />
+              <SignOutSessionButton describedBy="receipts-deleted-message" />
             ) : (
               <button
                 onClick={() => fetchDocuments(activeCategory)}

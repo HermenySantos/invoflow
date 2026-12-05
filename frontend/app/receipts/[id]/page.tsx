@@ -723,9 +723,9 @@ export default function ReceiptDetailPage() {
         ) : error && !document ? (
           <div className="card p-6 text-center" role="alert">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
-            <p className="text-gray-600 mb-4">{error}</p>
+            <p id={error === ACCOUNT_DELETED_TEXT ? 'receipt-deleted-message' : undefined} className="text-gray-600 mb-4">{error}</p>
             {error === ACCOUNT_DELETED_TEXT ? (
-              <SignOutSessionButton />
+              <SignOutSessionButton describedBy="receipt-deleted-message" />
             ) : (
               <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
                 Tentar de novo
@@ -1258,9 +1258,9 @@ export default function ReceiptDetailPage() {
         ) : (
           <div className="card p-6 text-center" role="alert">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
-            <p className="text-gray-600 mb-4">{error || 'Não foi possível carregar o recibo.'}</p>
+            <p id={error === ACCOUNT_DELETED_TEXT ? 'receipt-deleted-message' : undefined} className="text-gray-600 mb-4">{error || 'Não foi possível carregar o recibo.'}</p>
             {error === ACCOUNT_DELETED_TEXT ? (
-              <SignOutSessionButton />
+              <SignOutSessionButton describedBy="receipt-deleted-message" />
             ) : (
               <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
                 Tentar de novo
