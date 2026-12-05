@@ -59,7 +59,25 @@ describe('Clerk sign-in and sign-up language', () => {
     expect(localization?.unstable__errors?.external_account_not_found).toMatch(/Conta não encontrada/);
     expect(localization?.unstable__errors?.ticket_expired_code).toMatch(/expirou/);
     expect(localization?.unstable__errors?.ticket_invalid_code).toMatch(/já não é válida/);
-    expect(localization?.unstable__errors?.too_many_unverified_identifications).toMatch(/verificações pendentes/);
+    expect(localization?.unstable__errors?.too_many_unverified_identifications).toBe(
+      'Há demasiadas verificações pendentes nesta conta. Remova um email por verificar.',
+    );
+    expect(localization?.signIn?.passkeyMfa?.subtitle).toBe(
+      'A chave de acesso confirma a sua identidade. O dispositivo pode pedir a impressão digital, o rosto ou o bloqueio de ecrã.',
+    );
+    expect(localization?.reverification?.passwordCompromised?.subtitle__saveNewPassword).toBe(
+      'A palavra-passe atual já não pode ser usada. Confirme a sua identidade para guardar a nova.',
+    );
+    expect(localization?.reverification?.passwordPwned?.subtitle__saveNewPassword).toBe(
+      'A palavra-passe atual apareceu numa violação de dados. Confirme a sua identidade para guardar a nova.',
+    );
+    expect(localization?.signIn?.alternativeMethods?.getHelp?.content).toBe(
+      'Se tiver dificuldade em entrar na conta, envie-nos um email e ajudamos a repor o acesso.',
+    );
+    expect(JSON.stringify(localization)).not.toMatch(/você/);
+    expect(localization?.badge__banned).toBe('Suspensa');
+    expect(localization?.reverification?.passkeyMfa?.blockButton__passkey).toBe('Usar a chave de acesso');
+    expect(localization?.oauthConsent?.action__allow).toBe('Permitir');
 
     const signUp = readFileSync(
       path.resolve(__dirname, '../../app/sign-up/[[...sign-up]]/page.tsx'),

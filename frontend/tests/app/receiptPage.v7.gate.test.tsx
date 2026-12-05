@@ -98,7 +98,7 @@ describe('receipt page gate 7', () => {
   it('preselects the suggestion and does not turn the suggestion text into a control', async () => {
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    expect(confirm).toBeEnabled();
+    expect(confirm).toBeDisabled();
     expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);

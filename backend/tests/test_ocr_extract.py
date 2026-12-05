@@ -56,10 +56,10 @@ def test_test_banner_is_not_the_merchant():
     assert fields.vat_rate == Decimal("23.00")
 
 
-def test_company_suffix_beats_a_plain_header():
+def test_plain_header_is_not_replaced_by_a_later_company():
     fields = extract_fields("PROMOCAO DE NATAL\nPadaria Exemplo S.A.\nNIF 123456002\nTotal 1,00")
-    assert fields.vendor_name == "Padaria Exemplo S.A."
-    assert fields.vendor_low_certainty is False
+    assert fields.vendor_name == "PROMOCAO DE NATAL"
+    assert fields.vendor_low_certainty is True
 
 
 def test_low_certainty_merchant_caps_confidence():
@@ -255,6 +255,13 @@ def test_amounts_with_thousands_separators(raw, expected):
 def test_nif_must_pass_check_digit():
     assert extract_portuguese_nif("NIF 123456780") is None
     assert extract_portuguese_nif("NIF 123456002") == "123456002"
+    assert extract_portuguese_nif("NIF 450000001") == "450000001"
+    assert extract_portuguese_nif("NIF 400000000") is None
+
+
+def test_customer_nif_on_the_same_words_is_not_the_issuer():
+    assert extract_portuguese_nif("NIF Cliente: 123456789") is None
+    assert extract_portuguese_nif("Contribuinte cliente 123456789\nNIF: 123456002") == "123456002"
 
 
 def test_vendor_nif_preferred_over_customer_nif():

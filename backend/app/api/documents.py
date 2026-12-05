@@ -578,7 +578,23 @@ def build_document_response(
 
 
 def get_or_create_user(db: Session, current_user: CurrentUser) -> User:
-    """Get existing user or create new one from auth data."""
+    """Get existing user or create new one from auth data.
+
+    An erased Clerk id is not created again. DELETE /api/account retries that
+    case itself, before this function runs.
+    """
+    from app.models.deleted_account import DeletedAccount
+
+    if (
+        db.query(DeletedAccount)
+        .filter(DeletedAccount.clerk_id == current_user.user_id)
+        .first()
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Esta conta foi eliminada.",
+        )
     user = db.query(User).filter(User.clerk_id == current_user.user_id).first()
     if not user:
         try:

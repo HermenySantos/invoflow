@@ -221,16 +221,23 @@ class StorageService:
         if self.mock_mode:
             root = MOCK_STORAGE_DIR.resolve()
             folder = _validate_storage_key(prefix, MOCK_STORAGE_DIR)
-            if not folder.is_dir():
-                return []
-            keys: list[str] = []
-            for path in folder.rglob("*"):
+        if not folder.is_dir():
+            return []
+        keys: list[str] = []
+        try:
+            paths = list(folder.rglob("*"))
+        except OSError:
+            raise
+        for path in paths:
+            try:
                 if not path.is_file():
                     continue
                 key = path.resolve().relative_to(root).as_posix()
-                if key.startswith(prefix):
-                    keys.append(key)
-            return keys
+            except OSError:
+                continue
+            if key.startswith(prefix):
+                keys.append(key)
+        return keys
 
         if not self.s3_client:
             return []

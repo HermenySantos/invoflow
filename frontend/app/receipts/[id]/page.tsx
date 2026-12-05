@@ -6,7 +6,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 import { api, Document, AuditEntry, AuditTrailResponse } from '@/lib/api';
 import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, confirmTypeForReview, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
-import { portugueseNifDigits } from '@/lib/nif';
+import { shownPortugueseNif } from '@/lib/nif';
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { saveErrorMessage } from '@/lib/saveError';
@@ -593,6 +593,8 @@ export default function ReceiptDetailPage() {
     confirmType === document.suggested_type &&
     !typeTouched;
   const supplierBlocksConfirm = supplierNeedsConfirm && !typeTouched && !supplierTouched;
+  const mustChooseType =
+    !!document && !isConcreteDocumentType(document.document_type) && !typeTouched;
   const typeHint = !isConcreteDocumentType(confirmChosen)
     ? 'Escolha o tipo de documento para confirmar.'
     : suggestionPending
@@ -918,11 +920,12 @@ export default function ReceiptDetailPage() {
                     }}
                     placeholder="Quem emitiu o recibo?"
                     className="input"
-                    aria-describedby={portugueseNifDigits(document.vendor_nif) ? 'edit-vendor-nif' : undefined}
+                    aria-describedby={shownPortugueseNif(document.vendor_nif) ? 'edit-vendor-nif' : undefined}
                   />
-                  {portugueseNifDigits(document.vendor_nif) ? (
+                  {shownPortugueseNif(document.vendor_nif) ? (
                     <p id="edit-vendor-nif" className="mt-1 text-sm text-[var(--ff-text-muted)]">
-                      NIF {portugueseNifDigits(document.vendor_nif)}
+                      NIF {shownPortugueseNif(document.vendor_nif)!.digits}
+                      {shownPortugueseNif(document.vendor_nif)!.verified ? '' : ' (não verificado)'}
                     </p>
                   ) : null}
                 </div>
@@ -1001,7 +1004,9 @@ export default function ReceiptDetailPage() {
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-[var(--ff-text-muted)]">Tipo</p>
                       <p className="font-semibold text-gray-900">
-                        {documentTypeLabel(document.document_type)}
+                        {suggestionPending
+                          ? `${documentTypeLabel(document.suggested_type)} (sugerido)`
+                          : documentTypeLabel(document.document_type)}
                       </p>
                       {document.document_type === 'unclassified' && document.suggested_type ? (
                         <p className="text-sm text-[var(--ff-text-muted)]">Sugestão: {documentTypeLabel(document.suggested_type)}</p>
@@ -1029,8 +1034,11 @@ export default function ReceiptDetailPage() {
                       <p className="font-semibold text-gray-900 truncate">
                         {document.vendor_name || <span className="text-[var(--ff-text-muted)]">Não detetado</span>}
                       </p>
-                      {portugueseNifDigits(document.vendor_nif) ? (
-                        <p className="text-sm text-[var(--ff-text-muted)]">NIF {portugueseNifDigits(document.vendor_nif)}</p>
+                      {shownPortugueseNif(document.vendor_nif) ? (
+                        <p className="text-sm text-[var(--ff-text-muted)]">
+                          NIF {shownPortugueseNif(document.vendor_nif)!.digits}
+                          {shownPortugueseNif(document.vendor_nif)!.verified ? '' : ' (não verificado)'}
+                        </p>
                       ) : null}
                       {supplierNeedsConfirm ? (
                         <p className="text-sm text-amber-800">Confirme o fornecedor.</p>
@@ -1404,7 +1412,7 @@ export default function ReceiptDetailPage() {
               <button
                 {...softDisabled(isSaving || saveWait.seconds !== null)}
                 onClick={handleConfirm}
-                disabled={!isConcreteDocumentType(confirmChosen) || supplierBlocksConfirm || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
+                disabled={!isConcreteDocumentType(confirmChosen) || mustChooseType || supplierBlocksConfirm || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
                 aria-describedby={confirmDescribedBy}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >

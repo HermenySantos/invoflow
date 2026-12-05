@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 export const ACCOUNT_DELETED_TEXT = 'A sua conta foi eliminada.';
+const ACCOUNT_DELETED_KEY = 'invoflow-conta-eliminada';
 
 /** Shown once after Eliminar conta, then the query is removed. */
 export function AccountDeletedNotice() {
@@ -12,9 +13,16 @@ export function AccountDeletedNotice() {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    if (params.get('conta') !== 'eliminada') return;
-    setShow(true);
-    router.replace('/');
+    if (params.get('conta') === 'eliminada') {
+      sessionStorage.setItem(ACCOUNT_DELETED_KEY, '1');
+      setShow(true);
+      router.replace('/');
+      return;
+    }
+    if (sessionStorage.getItem(ACCOUNT_DELETED_KEY) === '1') {
+      sessionStorage.removeItem(ACCOUNT_DELETED_KEY);
+      setShow(true);
+    }
   }, [params, router]);
 
   if (!show) return null;

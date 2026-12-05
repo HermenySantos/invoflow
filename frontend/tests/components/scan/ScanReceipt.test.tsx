@@ -166,7 +166,7 @@ describe('ScanReceipt after a file is chosen', () => {
     render(<ScanReceipt />);
     const input = document.querySelector('input[type="file"][accept="image/*,application/pdf"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([new Uint8Array([1])], 'nota.png', { type: 'image/png' })] } });
-    const hint = screen.getByText('O ficheiro está selecionado. Carregue em Carregar para o enviar.');
+    const hint = screen.getByText('O ficheiro está selecionado. Carregue em «Carregar» para o enviar.');
     const upload = screen.getByRole('button', { name: 'Carregar' });
     expect(upload).toHaveAccessibleDescription(hint.textContent);
     expect(document.activeElement).toBe(upload);

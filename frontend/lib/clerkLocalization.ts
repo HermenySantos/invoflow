@@ -31,7 +31,7 @@ export const clerkLocalization = {
       getHelp: {
         ...ptPT.signIn?.alternativeMethods?.getHelp,
         content:
-          'Se tiver dificuldade em entrar na conta, envie um email e iremos ajudá-lo a repor o acesso o mais depressa possível.',
+          'Se tiver dificuldade em entrar na conta, envie-nos um email e ajudamos a repor o acesso.',
       },
     },
     backupCodeMfa: {
@@ -41,7 +41,7 @@ export const clerkLocalization = {
     passkeyMfa: {
       title: 'Use a sua chave de acesso',
       subtitle:
-        'A chave de acesso confirma que é você. O dispositivo pode pedir a impressão digital, o rosto ou o bloqueio de ecrã.',
+        'A chave de acesso confirma a sua identidade. O dispositivo pode pedir a impressão digital, o rosto ou o bloqueio de ecrã.',
     },
     passwordPwned: {
       title: 'Esta palavra-passe foi comprometida numa violação de dados. Escolha outra por segurança.',
@@ -77,17 +77,23 @@ export const clerkLocalization = {
   },
   reverification: {
     ...ptPT.reverification,
+    passkeyMfa: {
+      title: 'Verificação necessária',
+      subtitle:
+        'A chave de acesso confirma a sua identidade. O dispositivo pode pedir a impressão digital, o rosto ou o bloqueio de ecrã.',
+      blockButton__passkey: 'Usar a chave de acesso',
+    },
     passwordCompromised: {
       ...(ptPT.reverification?.passwordCompromised ?? {}),
       title: 'Palavra-passe comprometida',
       subtitle__saveNewPassword:
-        'A palavra-passe atual já não pode ser usada. Confirme que é você para guardar a nova.',
+        'A palavra-passe atual já não pode ser usada. Confirme a sua identidade para guardar a nova.',
     },
     passwordPwned: {
       ...(ptPT.reverification?.passwordPwned ?? {}),
       title: 'Palavra-passe comprometida',
       subtitle__saveNewPassword:
-        'A palavra-passe atual apareceu numa violação de dados. Confirme que é você para guardar a nova.',
+        'A palavra-passe atual apareceu numa violação de dados. Confirme a sua identidade para guardar a nova.',
     },
     resetPassword: {
       ...(ptPT.reverification?.resetPassword ?? {}),
@@ -136,6 +142,36 @@ export const clerkLocalization = {
     ticket_expired_code: 'Esta ligação expirou. Comece de novo ou peça uma nova ligação.',
     ticket_invalid_code: 'Esta ligação já não é válida ou já foi usada. Comece de novo ou peça uma nova ligação.',
     too_many_unverified_identifications:
-      'Há demasiadas verificações pendentes nesta conta. Remova um email, telemóvel ou carteira por verificar.',
+      'Há demasiadas verificações pendentes nesta conta. Remova um email por verificar.',
+    sso_bypass_domain_not_served:
+      'Este membro não foi adicionado porque o email não está coberto por uma ligação.',
+  },
+  badge__banned: 'Suspensa',
+  badge__deprovisioned: 'Desativada',
+  identityPreviewEditButton__emailAddress: 'Editar o email',
+  identityPreviewEditButton__identifier: 'Editar o identificador',
+  identityPreviewEditButton__phoneNumber: 'Editar o telemóvel',
+  oauthConsent: {
+    action__allow: 'Permitir',
+    action__deny: 'Recusar',
+    clientIdentity: {
+      dynamic: '{{applicationName}} registou-se sozinha, por isso o nome e o logótipo não estão verificados.',
+      metadataDocument: 'Dados publicados por {{metadataHost}}.',
+    },
+    offlineAccessNotice: ' A sessão mantém-se até terminar sessão ou revogar o acesso.',
+    redirectNotice: 'Se permitir o acesso, esta aplicação redireciona para {{domainAction}}.',
+    redirectUriModal: {
+      subtitle: 'Confirme que confia em {{applicationName}} e que este URL lhe pertence.',
+      title: 'URL de redirecionamento',
+    },
+    scopeList: {
+      privateMetadata:
+        'Os metadados privados definidos por {{applicationName}}, que podem incluir informação sensível',
+      title: 'Isto permite a {{applicationName}} aceder a:',
+    },
+    subtitle: 'quer aceder a {{applicationName}} em nome de {{identifier}}',
+    viewFullUrl: 'Ver o URL completo',
+    warning:
+      'Confirme que confia em {{applicationName}} ({{domainAction}}). Pode estar a partilhar dados sensíveis com este site ou aplicação.',
   },
 };

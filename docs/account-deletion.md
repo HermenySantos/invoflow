@@ -1,6 +1,6 @@
 # Account deletion
 
-Eliminar conta, in Definições, permanently erases that account. Hiding one receipt is a different action: the receipt row stays, with `deleted_at` set, and the original file stays in storage. Deleting the account does not.
+Eliminar conta, in Definições, removes that account from the running database and from object storage. A `pg_dump` backup keeps erased rows for up to 30 days, and restoring that backup can bring the rows back. Hiding one receipt is a different action: the receipt row stays, with `deleted_at` set, and the original file stays in storage. Deleting the account does not.
 
 What the erase removes:
 
@@ -10,7 +10,7 @@ What the erase removes:
 - The user row.
 - The Clerk user, via `DELETE https://api.clerk.com/v1/users/{id}` with `CLERK_SECRET_KEY`. A 404 from Clerk counts as already gone. Demo sign-in (`AUTH_MOCK_MODE`) has no Clerk user, so that call is skipped.
 
-Order: files first, then the database, then Clerk. If a file delete fails, the account is left as it was. If the database erase succeeds and the Clerk call fails, the documents and files are already gone and the response is 502; signing in and choosing Eliminar conta again retries the Clerk delete.
+Order: one database transaction, then storage, then Clerk. The transaction writes a `deleted_accounts` row for the Clerk id and deletes the user's rows. Storage is deleted after that commit, by listing every object under the Clerk id prefix (`delete_prefix`), including a file that is not linked from a document row. If storage deletion fails, the rows are already gone and the response is 502 with "A eliminação ficou a meio. Tente novamente para terminar." That response does not say the account was left unchanged. Signing in and choosing Eliminar conta again finishes the files and, when needed, the Clerk delete. A Clerk failure after the files are gone is also 502; the same retry finishes the Clerk delete. Other routes, given the same token, return 410 and do not create a new empty user.
 
 The button is gated in the browser by `NEXT_PUBLIC_ACCOUNT_DELETE`. The flow continues only when that value is the string `1`. Any other value, including unset, keeps Continuar disabled and shows that deletion is not available. The API itself is not behind that flag: `DELETE /api/account` runs for any signed-in user.
 

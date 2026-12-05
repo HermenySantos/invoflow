@@ -80,7 +80,7 @@ describe('receipt page gate 6', () => {
     renderPage();
 
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    expect(confirm).toBeEnabled();
+    expect(confirm).toBeDisabled();
     expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
     expect(screen.getByLabelText(/Tipo de documento/)).toHaveTextContent('(sugerido)');
     expect(screen.getByRole('button', { name: 'Está correto' })).toHaveAccessibleDescription(
@@ -112,6 +112,37 @@ describe('receipt page gate 6', () => {
     );
     const payload = updateDocument.mock.calls[0][1] as { invoice_number: string | null };
     expect(payload.invoice_number).not.toBe('FT A/12');
+  });
+
+  it('does not confirm a suggested credit note with one tap', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(receipt({ suggested_type: 'NC' }));
+    renderPage();
+    const confirm = await screen.findByRole('button', { name: 'Está correto' });
+    expect(confirm).toBeDisabled();
+    expect(screen.getAllByText('Nota de crédito (sugerido)').length).toBeGreaterThan(1);
+    expect(screen.getAllByText('Sugestão: Nota de crédito').length).toBeGreaterThan(0);
+    fireEvent.click(confirm);
+    expect(updateDocument).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
+    expect(confirm).toBeEnabled();
+  });
+
+  it('keeps the supplier doubt in the action bar', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(
+      receipt({
+        field_confidence: { vendor_name: 40 },
+        status: 'needs_review',
+      }),
+    );
+    renderPage();
+    const hint = await screen.findByText(/confirme antes de continuar/);
+    expect(hint.closest('[data-testid="receipt-action-bar"]')).not.toBeNull();
+  });
+
+  it('shows a NIF that fails the check as unverified', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(receipt({ vendor_nif: '123456780' }));
+    renderPage();
+    expect(await screen.findByText('NIF 123456780 (não verificado)')).toBeInTheDocument();
   });
 
   it('confirms a non-QR receipt only after an explicit type pick, without the suggested number', async () => {

@@ -192,9 +192,21 @@ _DISCLAIMER_LINE = re.compile(
     r"(?i)(?:\bteste\b|n[aã]o\s+[eé]\s+(?:uma?\s+)?(?:fatura|factura|recibo)|"
     r"\bdisclaimer\b|fict[ií]ci|sem\s+valor|documento\s+de\s+teste|n[aã]o\s+[eé]\s+real)"
 )
-# Company suffixes, or the line next to the NIF, beat a bare header.
+# Case-sensitive whole words. These mark a chosen line as certain. They never
+# override the first valid line.
 _COMPANY_SUFFIX = re.compile(
-    r"(?i)(?:\b(?:lda\.?|limitada|unipessoal|sgps|crl|ltd\.?|gmbh|inc\.?|llc)\b|\bS\.\s?A\.?\b|\bSA\b)"
+    r"(?<![\wÀ-ÿ])(?:Lda\.|Lda|S\.A\.|Unipessoal|SA)(?![\wÀ-ÿ])"
+)
+# A postcode, a city on its own, a phone, capital, an operator, the customer
+# or a price line is not the merchant.
+_NOT_MERCHANT = re.compile(
+    r"(?i)^(?:telefone\b|tel\b|tlm\b|capital\s+social\b|operador\b|caixa\b|"
+    r"cliente\b|adquirente\b|pre[cç]os?\b)"
+)
+_POSTCODE_LINE = re.compile(r"^\d{4}-\d{3}\b")
+_CITY_ONLY = re.compile(
+    r"(?i)^(?:lisboa|porto|braga|coimbra|faro|aveiro|set[uú]bal|leiria|viseu|"
+    r"guarda|beja|[eé]vora)\.?$"
 )
 
 
@@ -290,21 +302,34 @@ def extract_portuguese_nif(text: str) -> Optional[str]:
         return vendor_nif
     for match in NIF_BARE.finditer(text):
         digits = match.group(1)
-        if digits not in customer_nifs and _looks_like_nif(digits):
+        if digits in customer_nifs or _is_customer_label(text, match.start()):
+            continue
+        if _looks_like_nif(digits):
             return digits
     return None
 
 
 def _is_customer_label(text: str, start: int) -> bool:
-    """True when the words just before a NIF label name the buyer, not the seller."""
+    """True when this NIF names the buyer, including "NIF Cliente: …"."""
     line_start = text.rfind("\n", 0, start) + 1
-    before = text[max(line_start, start - 30) : start]
+    line_end = text.find("\n", start)
+    if line_end == -1:
+        line_end = len(text)
+    before = text[max(line_start, start - 40) : start]
     before = re.split(r"[/|;]", before)[-1]
-    return bool(CUSTOMER_LABEL.search(before))
+    if CUSTOMER_LABEL.search(before):
+        return True
+    window = text[start : min(line_end, start + 28)]
+    return bool(re.search(r"(?i)nif\s+cliente|contribuinte\s+cliente", window))
+
+
+def _nif_prefix_ok(nif: str) -> bool:
+    """45… is a non-resident prefix. Other 4… numbers are not a NIF prefix."""
+    return nif.startswith("45") or nif[0] in "12356789"
 
 
 def _looks_like_nif(nif: str) -> bool:
-    if len(nif) != 9 or not nif.isdigit() or nif[0] not in "12356789":
+    if len(nif) != 9 or not nif.isdigit() or not _nif_prefix_ok(nif):
         return False
     # Mod-11 check digit.
     total = sum(int(digit) * weight for digit, weight in zip(nif[:8], range(9, 1, -1)))
@@ -749,58 +774,35 @@ def _vendor_candidate(line: str) -> Optional[str]:
     cleaned = re.sub(r"\s+", " ", line).strip(" -·•|")
     if len(cleaned) < 3 or len(cleaned) > 80:
         return None
-    if SKIP_VENDOR.match(cleaned) or _DISCLAIMER_LINE.search(cleaned):
+    if SKIP_VENDOR.match(cleaned) or _DISCLAIMER_LINE.search(cleaned) or _NOT_MERCHANT.match(cleaned):
+        return None
+    if _POSTCODE_LINE.match(cleaned) or _CITY_ONLY.match(cleaned):
         return None
     if re.fullmatch(r"[\d\s./:-]+", cleaned):
+        return None
+    compact = re.sub(r"\s", "", cleaned)
+    if NIF_BARE.fullmatch(compact):
+        return None
+    if sum(c.isdigit() for c in cleaned) > len(cleaned) // 2:
         return None
     if MONEY.search(cleaned) and not re.search(r"[A-Za-zÀ-ú]{3,}", cleaned):
         return None
     return cleaned[:255]
 
 
-def _nif_line_indexes(lines: list[str]) -> list[int]:
-    indexes: list[int] = []
-    for index, line in enumerate(lines):
-        if NIF_LABELED.search(line) or extract_portuguese_nif(line):
-            indexes.append(index)
-    return indexes
-
-
 def _guess_vendor(lines: list[str]) -> tuple[Optional[str], bool]:
     """(name, low_certainty).
 
-    A company suffix (Lda, S.A., Unipessoal, SA, …) wins. Otherwise the
-    candidate just above the NIF wins. A leftover first line is low certainty.
+    The first plausible line in the first 12 wins. A case-sensitive company
+    suffix on that line is the only thing that marks it certain. A later
+    suffix, or the line above a NIF, does not replace it.
     """
-    window = lines[:12]
-    candidates = [
-        (index, name)
-        for index, line in enumerate(window)
-        if (name := _vendor_candidate(line))
-    ]
-    if not candidates:
-        return None, False
-    nif_indexes = _nif_line_indexes(window)
-
-    def lines_above_nif(index: int) -> Optional[int]:
-        above = [nif - index for nif in nif_indexes if nif > index]
-        return min(above) if above else None
-
-    suffixed = [(index, name) for index, name in candidates if _COMPANY_SUFFIX.search(name)]
-    if suffixed:
-        suffixed.sort(key=lambda item: (lines_above_nif(item[0]) or 99, item[0]))
-        return suffixed[0][1], False
-
-    adjacent = [
-        (index, name)
-        for index, name in candidates
-        if (distance := lines_above_nif(index)) is not None and distance <= 4
-    ]
-    if adjacent:
-        adjacent.sort(key=lambda item: (lines_above_nif(item[0]) or 99, item[0]))
-        return adjacent[0][1], False
-
-    return candidates[0][1], True
+    for line in lines[:12]:
+        name = _vendor_candidate(line)
+        if not name:
+            continue
+        return name, _COMPANY_SUFFIX.search(name) is None
+    return None, True
 
 
 def _nearest_vat_rate(rate: Decimal) -> Optional[Decimal]:

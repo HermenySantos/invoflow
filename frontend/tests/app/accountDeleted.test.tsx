@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { AccountDeletedNotice, ACCOUNT_DELETED_TEXT } from '@/app/AccountDeletedNotice';
 
 const replace = vi.fn();
+const search = vi.hoisted(() => ({ value: 'conta=eliminada' }));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
   usePathname: () => '/',
-  useSearchParams: () => new URLSearchParams('conta=eliminada'),
+  useSearchParams: () => new URLSearchParams(search.value),
 }));
 
 describe('account deleted notice', () => {
@@ -15,5 +16,13 @@ describe('account deleted notice', () => {
     render(<AccountDeletedNotice />);
     expect(await screen.findByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
+  });
+
+  it('still shows the banner after the query is gone', async () => {
+    search.value = '';
+    sessionStorage.setItem('invoflow-conta-eliminada', '1');
+    render(<AccountDeletedNotice />);
+    expect(await screen.findByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(sessionStorage.getItem('invoflow-conta-eliminada')).toBeNull();
   });
 });

@@ -224,12 +224,20 @@ def validate_period_documents(
 
     uncategorized = [d for d in valid if not d.expense_category]
     if uncategorized:
+        count = len(uncategorized)
+        if count == 1:
+            category_message = (
+                "1 documento ainda sem categoria de despesa. "
+                "Confirmar o documento não atribui a categoria."
+            )
+        else:
+            category_message = (
+                f"{count} documentos ainda sem categoria de despesa. "
+                "Confirmar os documentos não atribui a categoria."
+            )
         warnings.append({
             "code": "uncategorized_documents",
-            "message": (
-                f"{len(uncategorized)} documento(s) ainda sem categoria de despesa. "
-                "Confirmar o documento não atribui a categoria."
-            ),
+            "message": category_message,
             "severity": WARNING_SEVERITY_INFO,
         })
 

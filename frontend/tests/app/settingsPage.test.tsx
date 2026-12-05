@@ -60,7 +60,7 @@ describe('/settings', () => {
     expect(screen.queryByText('Nome')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Zona de perigo' })).toHaveClass('text-sm', 'font-semibold');
-    const feedback = screen.getByRole('link', { name: 'Enviar feedback' });
+    const feedback = screen.getByRole('link', { name: 'Enviar comentários' });
     expect(feedback).toHaveAttribute(
       'href',
       'mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow',
@@ -125,6 +125,9 @@ describe('/settings', () => {
     fireEvent.click(trigger);
 
     const dialog = screen.getByRole('alertdialog', { name: 'Eliminar a conta?' });
+    expect(DELETE_ACCOUNT_BODY).toBe(
+      'Eliminar a conta apaga os documentos, os ficheiros guardados e os dados desta conta. Esta ação não pode ser anulada.',
+    );
     expect(dialog).toHaveAccessibleDescription(DELETE_ACCOUNT_BODY);
     const continuar = screen.getByRole('button', { name: 'Continuar' });
     expect(continuar).toBeDisabled();
@@ -416,6 +419,25 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
     expect(screen.getByRole('alert')).toHaveTextContent(detail);
     expect(document.activeElement).toBe(input);
     expect(input).toHaveProperty('readOnly', false);
+  });
+
+  it('shows the partial-erase detail instead of the generic failure', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    const detail = 'A eliminação ficou a meio. Tente novamente para terminar.';
+    render(
+      <DeleteAccountSheet
+        onClose={vi.fn()}
+        onDelete={vi.fn().mockRejectedValue({ status: 502, message: detail })}
+        onDeleted={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar conta' }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(detail);
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Não foi possível eliminar a conta. Tente novamente.');
   });
 
   it('keeps the sheet open with an alert when deletion fails', async () => {

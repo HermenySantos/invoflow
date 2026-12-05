@@ -95,7 +95,7 @@ function SettingsContent() {
           href="mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow"
           className="mt-3 inline-flex min-h-11 items-center rounded text-sm font-medium text-[var(--ff-accent)] underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#143D32]"
         >
-          Enviar feedback
+          Enviar comentários
         </a>
         <p className="text-sm text-[var(--ff-text-muted)]">contacto@invoflow.pt</p>
       </section>

@@ -11,13 +11,18 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import RATE_LIMITS, limiter
 from app.core.security import CurrentUser, get_current_user
-from app.services.account_delete import AccountEraseError, erase_account
+from app.services.account_delete import (
+    AccountEraseError,
+    account_was_deleted,
+    erase_account,
+    resume_account_erase,
+)
 from app.services.account_export import get_account_export_service
 
 router = APIRouter()
 
 _ERASE_DETAILS = {
-    "files_failed": "Não foi possível apagar os ficheiros. A conta mantém-se. Tente novamente.",
+    "files_failed": "A eliminação ficou a meio. Tente novamente para terminar.",
     "clerk_failed": "Os documentos e os ficheiros foram apagados, mas a conta de acesso não. Tente novamente.",
     "clerk_unconfigured": "A eliminação da conta de acesso não está configurada.",
 }
@@ -53,19 +58,32 @@ def delete_account(
     db: Session = Depends(get_db),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Erase the signed-in account: files, rows, then the Clerk user.
+    """Erase the signed-in account: rows, files, then the Clerk user.
 
     Demo sign-in has no Clerk user. NEXT_PUBLIC_ACCOUNT_DELETE only gates the
-    button; this route is available to any signed-in user.
+    button; this route is available to any signed-in user. A token for an
+    account that was already erased retries the unfinished part and does not
+    create a new user.
     """
+    delete_clerk = not current_user.is_mock
+    if account_was_deleted(db, current_user.user_id):
+        try:
+            resume_account_erase(db, current_user.user_id, delete_clerk=delete_clerk)
+        except AccountEraseError as exc:
+            _raise_erase(exc)
+        return
     user = get_or_create_user(db, current_user)
     try:
-        erase_account(db, user, delete_clerk=not current_user.is_mock)
+        erase_account(db, user, delete_clerk=delete_clerk)
     except AccountEraseError as exc:
-        detail = _ERASE_DETAILS.get(exc.code, _ERASE_DETAILS["files_failed"])
-        status_code = (
-            status.HTTP_503_SERVICE_UNAVAILABLE
-            if exc.code == "clerk_unconfigured"
-            else status.HTTP_502_BAD_GATEWAY
-        )
-        raise HTTPException(status_code=status_code, detail=detail) from exc
+        _raise_erase(exc)
+
+
+def _raise_erase(exc: AccountEraseError) -> None:
+    detail = _ERASE_DETAILS.get(exc.code, _ERASE_DETAILS["files_failed"])
+    status_code = (
+        status.HTTP_503_SERVICE_UNAVAILABLE
+        if exc.code == "clerk_unconfigured"
+        else status.HTTP_502_BAD_GATEWAY
+    )
+    raise HTTPException(status_code=status_code, detail=detail) from exc

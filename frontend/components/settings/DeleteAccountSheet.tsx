@@ -7,7 +7,7 @@ import { ModalLayer } from '@/components/layout/ModalLayer';
 export const DELETE_CONFIRM_WORD = 'ELIMINAR';
 
 export const DELETE_ACCOUNT_BODY =
-  'Eliminar a conta apaga os documentos, os ficheiros guardados e os dados desta conta. Não dá para anular.';
+  'Eliminar a conta apaga os documentos, os ficheiros guardados e os dados desta conta. Esta ação não pode ser anulada.';
 
 const DELETE_ACCOUNT_FALLBACK = 'Não foi possível eliminar a conta. Tente novamente.';
 

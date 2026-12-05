@@ -199,7 +199,7 @@ export function ScanReceipt() {
 
             {state === 'preview' && (
               <p id="upload-ready-hint" className="text-sm text-gray-600">
-                O ficheiro está selecionado. Carregue em Carregar para o enviar.
+                O ficheiro está selecionado. Carregue em «Carregar» para o enviar.
               </p>
             )}
 
