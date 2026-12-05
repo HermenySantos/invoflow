@@ -20,7 +20,8 @@ def rate_limit_message(seconds: int) -> str:
         minutes = seconds // 60
         unit = "minuto" if minutes == 1 else "minutos"
         return f"Demasiados pedidos. Aguarde {minutes} {unit} e tente novamente."
-    return f"Demasiados pedidos. Aguarde {seconds} s e tente novamente."
+    unit = "segundo" if seconds == 1 else "segundos"
+    return f"Demasiados pedidos. Aguarde {seconds} {unit} e tente novamente."
 
 
 RATE_LIMITED_MESSAGE = "Demasiados pedidos. Aguarde {seconds} s e tente novamente."

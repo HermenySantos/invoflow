@@ -19,9 +19,10 @@ LIMIT = 3
 def test_a_whole_minute_wait_is_written_in_minutes():
     from app.core.rate_limit import rate_limit_message
 
-    assert rate_limit_message(3600) == "Demasiados pedidos. Aguarde 60 minutos e tente novamente."
     assert rate_limit_message(60) == "Demasiados pedidos. Aguarde 1 minuto e tente novamente."
-    assert rate_limit_message(42) == "Demasiados pedidos. Aguarde 42 s e tente novamente."
+    assert rate_limit_message(3600) == "Demasiados pedidos. Aguarde 60 minutos e tente novamente."
+    assert rate_limit_message(1) == "Demasiados pedidos. Aguarde 1 segundo e tente novamente."
+    assert rate_limit_message(42) == "Demasiados pedidos. Aguarde 42 segundos e tente novamente."
 
 
 @pytest.fixture

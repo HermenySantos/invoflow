@@ -144,7 +144,7 @@ export default function SummaryPage() {
       setSummary(data);
     } catch (err) {
       const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
-      setError(gone ? ACCOUNT_DELETED_TEXT : "Não foi possível carregar o resumo");
+      setError(gone ? ACCOUNT_DELETED_TEXT : "Não foi possível carregar o resumo.");
       console.error(err);
     } finally {
       setIsLoading(false);
