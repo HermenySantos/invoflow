@@ -976,7 +976,7 @@ function CategoryBreakdownSection({
                 <div className="flex items-center justify-between gap-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-sm text-gray-900 font-medium truncate">
-                      {info.label}
+                      {item.label || info.label}
                     </span>
                     {type === "expense" && (
                       <DeductibleBadge pct={deductiblePct} />

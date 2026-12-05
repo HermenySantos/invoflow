@@ -81,7 +81,11 @@ describe('receipt page gate 6', () => {
 
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
     expect(confirm).toBeEnabled();
-    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('FT');
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveTextContent('(sugerido)');
+    expect(screen.getByRole('button', { name: 'Está correto' })).toHaveAccessibleDescription(
+      'Sugerido a partir do documento. Confirme ou altere.',
+    );
     expect(screen.queryByText('Escolha o tipo de documento para confirmar.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
@@ -92,7 +96,7 @@ describe('receipt page gate 6', () => {
     expect(screen.getByLabelText('N.º da fatura')).toHaveValue('');
     expect(screen.queryByRole('button', { name: /Usar/ })).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     const save = screen.getByRole('button', { name: 'Guardar e confirmar' });
     expect(save).toBeEnabled();
     fireEvent.click(save);
@@ -113,7 +117,7 @@ describe('receipt page gate 6', () => {
   it('confirms a non-QR receipt only after an explicit type pick, without the suggested number', async () => {
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     expect(confirm).toBeEnabled();
     fireEvent.click(confirm);
     await waitFor(() => expect(updateDocument).toHaveBeenCalledTimes(1));

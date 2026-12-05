@@ -11,5 +11,5 @@ def test_edp_comercial_nif_is_utilities():
 
 
 def test_patterns_match_whole_words_only():
-    assert categorize_document("Merenda Feliz", None)[0] == "other"
-    assert categorize_document("Rinaldi Lda", None)[0] == "other"
+    assert categorize_document("Merenda Feliz", None)[0] is None
+    assert categorize_document("Rinaldi Lda", None)[0] is None

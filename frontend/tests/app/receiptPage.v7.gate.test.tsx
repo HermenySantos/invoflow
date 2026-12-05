@@ -99,12 +99,12 @@ describe('receipt page gate 7', () => {
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
     expect(confirm).toBeEnabled();
-    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('FT');
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getAllByText('Sugestão: Fatura')[0]);
-    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('FT');
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     expect(screen.getByLabelText('N.º da fatura')).toHaveValue('');
@@ -149,14 +149,14 @@ describe('receipt page gate 7', () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt({ invoice_number: 'FT A/12' }));
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     expect(screen.getByText(SERIES_MISMATCH_DETAIL)).toBeInTheDocument();
     expect(confirm).toBeDisabled();
     fireEvent.click(confirm);
     expect(updateDocument).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     const save = screen.getByRole('button', { name: 'Guardar e confirmar' });
     expect(save).toBeDisabled();
     expect(screen.getAllByText(SERIES_MISMATCH_DETAIL).length).toBeGreaterThan(0);
@@ -168,7 +168,7 @@ describe('receipt page gate 7', () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt({ invoice_number: 'INV-100' }));
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
     expect(screen.queryByText(SERIES_MISMATCH_DETAIL)).not.toBeInTheDocument();
     expect(confirm).toBeEnabled();
     fireEvent.click(confirm);
@@ -219,7 +219,7 @@ describe('receipt page gate 7', () => {
     expect(screen.queryByText('Loja A')).not.toBeInTheDocument();
     expect(screen.getByText('Loja B')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'FS' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'FS' } });
     fireEvent.click(screen.getByRole('button', { name: 'Está correto' }));
     await waitFor(() => expect(updateDocument).toHaveBeenCalledTimes(1));
     expect(updateDocument).toHaveBeenCalledWith('doc-b', {

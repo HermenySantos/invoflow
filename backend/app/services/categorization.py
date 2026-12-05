@@ -238,12 +238,13 @@ _VENDOR_PATTERNS = [
 def categorize_document(
     vendor_name: Optional[str],
     vendor_nif: Optional[str],
-) -> Tuple[str, str]:
+) -> Tuple[Optional[str], str]:
     """
     Auto-categorize a document based on vendor name and NIF.
-    
-    Returns (expense_category, irs_sector).
-    Falls back to ("other", "geral") when no match is found.
+
+    Returns (expense_category, irs_sector). No match leaves the category
+    unset. "other" is only stored when a person chooses Outro. Rows already
+    saved as other are not rewritten.
     """
     # 1. Try NIF exact match first (most reliable)
     if vendor_nif and vendor_nif in _NIF_MAP:
@@ -256,8 +257,8 @@ def categorize_document(
             if regex.search(name_lower):
                 return (expense_cat, irs_sector)
     
-    # 3. Fallback
-    return ("other", "geral")
+    # 3. No match. Leave the category empty. Outro is a choice, not a fallback.
+    return (None, "geral")
 
 
 # ── VAT deductibility percentages (for business IVA calculation) ──
@@ -365,6 +366,8 @@ def deductible_vat_split(documents, library=None) -> tuple[Decimal, Decimal]:
 
 def get_expense_category_label(category: str) -> str:
     """Get the Portuguese display label for an expense category."""
+    if category in ("", "uncategorized"):
+        return "Sem categoria"
     return EXPENSE_CATEGORIES.get(category, "Outro")
 
 

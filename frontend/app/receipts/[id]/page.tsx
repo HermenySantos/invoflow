@@ -157,8 +157,10 @@ export default function ReceiptDetailPage() {
     document_type: 'unclassified',
     invoice_number: '',
   });
-  // Non-QR rows open on Por classificar. A suggestion is read-only text, not the value.
+  // A suggestion can preselect the confirm control. It stays marked until the person changes it.
   const [confirmType, setConfirmType] = useState('unclassified');
+  const [typeTouched, setTypeTouched] = useState(false);
+  const [supplierTouched, setSupplierTouched] = useState(false);
   const [acceptSeriesMismatch, setAcceptSeriesMismatch] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const loadSeq = useRef(0);
@@ -196,6 +198,8 @@ export default function ReceiptDetailPage() {
     setDocument(null);
     setIsEditing(false);
     setConfirmType('unclassified');
+    setTypeTouched(false);
+    setSupplierTouched(false);
     setAcceptSeriesMismatch(false);
     setIsLoading(true);
     setError(null);
@@ -217,6 +221,8 @@ export default function ReceiptDetailPage() {
       setDocument(null);
       setIsEditing(false);
       setConfirmType('unclassified');
+      setTypeTouched(false);
+      setSupplierTouched(false);
       setAcceptSeriesMismatch(false);
       setEditData({
         vendor_name: '',
@@ -575,6 +581,29 @@ export default function ReceiptDetailPage() {
       document.at_document_type,
       document.at_invoice_number,
     );
+  const supplierNeedsConfirm =
+    !!document &&
+    document.status === 'needs_review' &&
+    typeof document.field_confidence?.vendor_name === 'number' &&
+    document.field_confidence.vendor_name < 50;
+  const suggestionPending =
+    !!document &&
+    !isConcreteDocumentType(document.document_type) &&
+    isConcreteDocumentType(document.suggested_type) &&
+    confirmType === document.suggested_type &&
+    !typeTouched;
+  const supplierBlocksConfirm = supplierNeedsConfirm && !typeTouched && !supplierTouched;
+  const typeHint = !isConcreteDocumentType(confirmChosen)
+    ? 'Escolha o tipo de documento para confirmar.'
+    : suggestionPending
+      ? 'Sugerido a partir do documento. Confirme ou altere.'
+      : null;
+  const confirmDescribedBy = [
+    supplierNeedsConfirm ? 'confirm-supplier-hint' : null,
+    typeHint ? 'confirm-type-hint' : null,
+  ]
+    .filter(Boolean)
+    .join(' ') || undefined;
   const detailColumns = !!document && !isLoading;
   /* The skeleton uses the same tracks, so the form does not jump when the receipt arrives. */
   const desktopColumns = isLoading || detailColumns;
@@ -882,12 +911,19 @@ export default function ReceiptDetailPage() {
                     id="edit-vendor-name"
                     type="text"
                     value={editData.vendor_name}
-                    onChange={(e) => setEditData(d => ({ ...d, vendor_name: e.target.value }))}
+                    onFocus={() => setSupplierTouched(true)}
+                    onChange={(e) => {
+                      setSupplierTouched(true);
+                      setEditData(d => ({ ...d, vendor_name: e.target.value }));
+                    }}
                     placeholder="Quem emitiu o recibo?"
                     className="input"
+                    aria-describedby={portugueseNifDigits(document.vendor_nif) ? 'edit-vendor-nif' : undefined}
                   />
                   {portugueseNifDigits(document.vendor_nif) ? (
-                    <p className="mt-1 text-sm text-[var(--ff-text-muted)]">NIF {portugueseNifDigits(document.vendor_nif)}</p>
+                    <p id="edit-vendor-nif" className="mt-1 text-sm text-[var(--ff-text-muted)]">
+                      NIF {portugueseNifDigits(document.vendor_nif)}
+                    </p>
                   ) : null}
                 </div>
 
@@ -996,8 +1032,7 @@ export default function ReceiptDetailPage() {
                       {portugueseNifDigits(document.vendor_nif) ? (
                         <p className="text-sm text-[var(--ff-text-muted)]">NIF {portugueseNifDigits(document.vendor_nif)}</p>
                       ) : null}
-                      {typeof document.field_confidence?.vendor_name === 'number' &&
-                      document.field_confidence.vendor_name < 50 ? (
+                      {supplierNeedsConfirm ? (
                         <p className="text-sm text-amber-800">Confirme o fornecedor.</p>
                       ) : null}
                     </div>
@@ -1043,7 +1078,6 @@ export default function ReceiptDetailPage() {
                 {(() => {
                   const catInfo = getExpenseCategoryInfo(document.expense_category);
                   const IconComp = ICON_MAP[catInfo.icon] || Tag;
-                  const categoryMissing = !document.expense_category || document.expense_category === 'other';
                   const categoryLabel = document.expense_category ? catInfo.label : 'Sem categoria';
                   // aria-disabled rather than disabled: the sheet hands focus back here while the pick saves
                   return (
@@ -1063,11 +1097,6 @@ export default function ReceiptDetailPage() {
                         <ChevronDown className={`w-4 h-4 ${catInfo.textColor}`} />
                       )}
                     </button>
-                    {categoryMissing ? (
-                      <p className="px-1 text-sm text-[var(--ff-text-muted)]">
-                        A categoria de despesa ainda não está atribuída.
-                      </p>
-                    ) : null}
                     </>
                   );
                 })()}
@@ -1313,30 +1342,42 @@ export default function ReceiptDetailPage() {
               </>
             ) : (
               <>
+              {supplierNeedsConfirm ? (
+                <p
+                  id="confirm-supplier-hint"
+                  className="mb-3 text-sm text-amber-800"
+                  onClick={() => setSupplierTouched(true)}
+                >
+                  Fornecedor: <strong>{document.vendor_name || 'não detetado'}</strong> · confirme antes de continuar
+                </p>
+              ) : null}
               {!isConcreteDocumentType(document.document_type) ? (
                 <div className="mb-3 space-y-2">
                   <label htmlFor="confirm-document-type" className="block text-sm font-medium text-gray-700">
-                    Tipo de documento
+                    {suggestionPending ? 'Tipo de documento (sugerido)' : 'Tipo de documento'}
                   </label>
                   <select
                     id="confirm-document-type"
                     value={confirmType}
-                    onChange={(e) => setConfirmType(e.target.value)}
+                    onChange={(e) => {
+                      setTypeTouched(true);
+                      setConfirmType(e.target.value);
+                    }}
                     className="input"
+                    style={suggestionPending ? { borderColor: '#92400E' } : undefined}
+                    aria-describedby={typeHint ? 'confirm-type-hint' : undefined}
                   >
                     <option value="unclassified">Por classificar</option>
                     {DOCUMENT_TYPE_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                        {suggestionPending && option.value === document.suggested_type ? ' (sugerido)' : ''}
+                      </option>
                     ))}
                   </select>
-                  {document.suggested_type ? (
-                    <p className="text-sm text-[var(--ff-text-muted)]">
-                      Sugestão: {documentTypeLabel(document.suggested_type)}
-                    </p>
-                  ) : null}
-                  {!isConcreteDocumentType(confirmChosen) ? (
+                  {typeHint ? (
                     <p id="confirm-type-hint" className="text-sm text-amber-800">
-                      Escolha o tipo de documento para confirmar.
+                      {typeHint}
                     </p>
                   ) : null}
                 </div>
@@ -1363,8 +1404,8 @@ export default function ReceiptDetailPage() {
               <button
                 {...softDisabled(isSaving || saveWait.seconds !== null)}
                 onClick={handleConfirm}
-                disabled={!isConcreteDocumentType(confirmChosen) || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
-                aria-describedby={!isConcreteDocumentType(confirmChosen) ? 'confirm-type-hint' : undefined}
+                disabled={!isConcreteDocumentType(confirmChosen) || supplierBlocksConfirm || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
+                aria-describedby={confirmDescribedBy}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >
                 {isSaving ? (

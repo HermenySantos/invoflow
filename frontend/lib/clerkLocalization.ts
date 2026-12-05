@@ -15,6 +15,8 @@ export const clerkLocalization = {
   ...ptPT,
   locale: 'pt-PT' as const,
   formFieldInputPlaceholder__signUpPassword: 'Crie uma palavra-passe',
+  formFieldInputPlaceholder__backupCode: 'Introduza o código de recuperação',
+  formFieldLabel__backupCode: 'Código de recuperação',
   actionBlocked: {
     title: 'Não foi possível concluir este pedido',
     subtitle: 'Por segurança, este pedido não foi concluído.',
@@ -23,6 +25,19 @@ export const clerkLocalization = {
   signIn: {
     ...ptPT.signIn,
     protectCheck,
+    alternativeMethods: {
+      ...ptPT.signIn?.alternativeMethods,
+      blockButton__backupCode: 'Utilize um código de recuperação',
+      getHelp: {
+        ...ptPT.signIn?.alternativeMethods?.getHelp,
+        content:
+          'Se tiver dificuldade em entrar na conta, envie um email e iremos ajudá-lo a repor o acesso o mais depressa possível.',
+      },
+    },
+    backupCodeMfa: {
+      ...ptPT.signIn?.backupCodeMfa,
+      title: 'Introduza um código de recuperação',
+    },
     passkeyMfa: {
       title: 'Use a sua chave de acesso',
       subtitle:
@@ -55,6 +70,10 @@ export const clerkLocalization = {
   signUp: {
     ...ptPT.signUp,
     protectCheck,
+    continue: {
+      ...ptPT.signUp?.continue,
+      title: 'Preencha os campos em falta',
+    },
   },
   reverification: {
     ...ptPT.reverification,
@@ -112,5 +131,11 @@ export const clerkLocalization = {
     signup_rate_limit_exceeded: 'Demasiados pedidos. Tente de novo daqui a pouco.',
     something_went_wrong: 'Algo correu mal. Tente de novo.',
     too_many_requests: 'Demasiados pedidos. Tente de novo daqui a pouco.',
+    oauth_access_denied: 'Não autorizou o acesso à conta.',
+    external_account_not_found: 'Conta não encontrada. Crie uma conta ou entre com outra.',
+    ticket_expired_code: 'Esta ligação expirou. Comece de novo ou peça uma nova ligação.',
+    ticket_invalid_code: 'Esta ligação já não é válida ou já foi usada. Comece de novo ou peça uma nova ligação.',
+    too_many_unverified_identifications:
+      'Há demasiadas verificações pendentes nesta conta. Remova um email, telemóvel ou carteira por verificar.',
   },
 };

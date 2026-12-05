@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 
@@ -9,8 +9,21 @@ export const DELETE_CONFIRM_WORD = 'ELIMINAR';
 export const DELETE_ACCOUNT_BODY =
   'Eliminar a conta apaga os documentos, os ficheiros guardados e os dados desta conta. Não dá para anular.';
 
+const DELETE_ACCOUNT_FALLBACK = 'Não foi possível eliminar a conta. Tente novamente.';
+
 /** Exact, case-sensitive match: no trimming, so a trailing space does not confirm. */
 export const isDeleteConfirmed = (typed: string) => typed === DELETE_CONFIRM_WORD;
+
+function deleteFailureText(err: unknown): string {
+  if (!err || typeof err !== 'object' || !('status' in err) || !('message' in err)) {
+    return DELETE_ACCOUNT_FALLBACK;
+  }
+  const message = (err as { message?: unknown }).message;
+  if (typeof message === 'string' && message.trim() && message !== 'Account delete failed') {
+    return message;
+  }
+  return DELETE_ACCOUNT_FALLBACK;
+}
 
 interface DeleteAccountSheetProps {
   onClose: () => void;
@@ -25,20 +38,25 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
 
   const close = () => {
     if (!busy) onClose();
   };
 
+  useEffect(() => {
+    if (step === 2) confirmRef.current?.focus();
+  }, [step, busy, error]);
+
   const confirm = async () => {
-    if (!onDelete || !isDeleteConfirmed(typed)) return;
+    if (!onDelete || !isDeleteConfirmed(typed) || busy) return;
     setBusy(true);
     setError(null);
     try {
       await onDelete();
       onDeleted();
-    } catch {
-      setError('Não foi possível eliminar a conta. Tente novamente.');
+    } catch (err) {
+      setError(deleteFailureText(err));
       setBusy(false);
     }
   };
@@ -52,19 +70,20 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
       <div
         role="alertdialog"
         aria-modal="true"
+        aria-busy={busy || undefined}
         aria-labelledby="delete-account-title"
-        aria-describedby={step === 1 ? 'delete-account-body' : undefined}
+        aria-describedby="delete-account-body"
         className="bg-[var(--ff-surface)] rounded-t-2xl sm:rounded-2xl shadow-xl w-full max-w-sm p-6"
       >
         <h2 id="delete-account-title" className="text-lg font-semibold text-[var(--ff-text)]">
           Eliminar a conta?
         </h2>
+        <p id="delete-account-body" className="mt-3 text-sm text-[var(--ff-text-muted)]">
+          {DELETE_ACCOUNT_BODY}
+        </p>
 
         {step === 1 ? (
           <>
-            <p id="delete-account-body" className="mt-3 text-sm text-[var(--ff-text-muted)]">
-              {DELETE_ACCOUNT_BODY}
-            </p>
             {!enabled && (
               <p id="delete-account-unavailable" className="mt-3 text-sm text-[var(--ff-text-muted)]">
                 A eliminação de conta ainda não está disponível.
@@ -97,24 +116,27 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
               Escreva ELIMINAR para confirmar
             </label>
             <input
+              ref={confirmRef}
               id="delete-account-confirm"
               type="text"
-              data-autofocus
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
-              disabled={busy}
+              readOnly={busy}
+              aria-disabled={busy || undefined}
               className="input"
               aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'delete-account-error' : undefined}
+              aria-describedby="delete-account-error"
             />
-            {error && (
-              <p id="delete-account-error" role="alert" className="mt-2 text-sm text-[var(--ff-danger)]">
-                {error}
-              </p>
-            )}
+            <p
+              id="delete-account-error"
+              role="alert"
+              className={error ? 'mt-2 text-sm text-[var(--ff-danger)]' : 'sr-only'}
+            >
+              {error ?? ''}
+            </p>
             <div className="mt-6 flex gap-3">
               <button type="button" onClick={close} disabled={busy} className="flex-1 btn-secondary btn-md min-h-11">
                 Cancelar

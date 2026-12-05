@@ -73,6 +73,13 @@ def test_low_certainty_merchant_caps_confidence():
     parsed = parse_field_confidence(extracted_to_json(fields), fields.confidence)
     assert parsed is not None
     assert parsed.vendor_name == 40.0
+    from types import SimpleNamespace
+
+    raw = extracted_to_json(fields)
+    ready = SimpleNamespace(status="ready", id="doc-ready")
+    assert parse_field_confidence(raw, fields.confidence, document=ready) is None
+    pending = SimpleNamespace(status="needs_review", id="doc-pending")
+    assert parse_field_confidence(raw, fields.confidence, document=pending).vendor_name == 40.0
 
 
 def test_extract_continente_receipt():

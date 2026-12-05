@@ -17,6 +17,7 @@ export function ScanReceipt() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const uploadButtonRef = useRef<HTMLButtonElement>(null);
 
   const [state, setState] = useState<UploadState>('idle');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -31,6 +32,10 @@ export function ScanReceipt() {
       }
     };
   }, [previewUrl]);
+
+  useEffect(() => {
+    if (state === 'preview') uploadButtonRef.current?.focus();
+  }, [state]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -194,7 +199,7 @@ export function ScanReceipt() {
 
             {state === 'preview' && (
               <p id="upload-ready-hint" className="text-sm text-gray-600">
-                O ficheiro está selecionado. Toque em Carregar para o enviar.
+                O ficheiro está selecionado. Carregue em Carregar para o enviar.
               </p>
             )}
 
@@ -209,6 +214,7 @@ export function ScanReceipt() {
                   Cancelar
                 </button>
                 <button
+                  ref={uploadButtonRef}
                   {...softDisabled(state === 'uploading' || uploadWait.seconds !== null)}
                   onClick={handleUpload}
                   aria-describedby={state === 'preview' ? 'upload-ready-hint' : undefined}

@@ -102,8 +102,8 @@ def validate_document(doc: Document) -> list[dict]:
             "field": "deductible_pct_override",
         })
 
-    # Uncategorized
-    if not doc.expense_category or doc.expense_category == "other":
+    # Uncategorized. Outro is a real choice and is not this warning.
+    if not doc.expense_category:
         warnings.append({
             "code": "uncategorized",
             "message": "Categoria de despesa ainda por escolher. Confirmar o documento não a atribui.",
@@ -222,7 +222,7 @@ def validate_period_documents(
             "severity": WARNING_SEVERITY_WARNING,
         })
 
-    uncategorized = [d for d in valid if not d.expense_category or d.expense_category == "other"]
+    uncategorized = [d for d in valid if not d.expense_category]
     if uncategorized:
         warnings.append({
             "code": "uncategorized_documents",

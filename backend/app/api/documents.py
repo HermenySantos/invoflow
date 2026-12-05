@@ -103,7 +103,36 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def parse_field_confidence(ocr_raw_response: Optional[str], overall_confidence: Optional[float] = None) -> Optional[FieldConfidence]:
+def _user_saved_vendor_name(db: Optional[Session], document: Document) -> bool:
+    """True when a person saved vendor_name. The OCR flag itself never changes."""
+    if db is None:
+        return False
+    rows = (
+        db.query(AuditLog.changes_json)
+        .filter(
+            AuditLog.entity_type == "document",
+            AuditLog.entity_id == document.id,
+            AuditLog.action == "update",
+            AuditLog.source == "user",
+        )
+        .all()
+    )
+    for (changes_json,) in rows:
+        try:
+            changes = json.loads(changes_json or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(changes, dict) and "vendor_name" in changes:
+            return True
+    return False
+
+
+def parse_field_confidence(
+    ocr_raw_response: Optional[str],
+    overall_confidence: Optional[float] = None,
+    document: Optional[Document] = None,
+    db: Optional[Session] = None,
+) -> Optional[FieldConfidence]:
     """
     Parse per-field confidence from OCR raw response.
     For Azure Document Intelligence, extracts confidence from each field.
@@ -116,11 +145,17 @@ def parse_field_confidence(ocr_raw_response: Optional[str], overall_confidence: 
         data = json.loads(ocr_raw_response)
         
         # Open-source extractor: a weak merchant guess is not a confident field.
+        # The flag lives in the original OCR payload. It stops once the receipt
+        # leaves review, or once a person has saved the supplier name.
         if data.get("extractor") == "oss-pt":
             fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
-            if fields.get("vendor_low_certainty"):
-                return FieldConfidence(vendor_name=40.0)
-            return None
+            if not fields.get("vendor_low_certainty"):
+                return None
+            if document is not None and document.status != "needs_review":
+                return None
+            if document is not None and _user_saved_vendor_name(db, document):
+                return None
+            return FieldConfidence(vendor_name=40.0)
 
         # Check if this is mock data
         if data.get("mock"):
@@ -468,8 +503,10 @@ def build_document_response(
         efatura_review = _efatura_reviews(db, [document]).get(document.id)
         hold_warnings = efatura_hold_warnings(db, document.user_id).get(document.id)
     field_confidence = parse_field_confidence(
-        document.ocr_raw_response, 
-        float(document.ocr_confidence) if document.ocr_confidence else None
+        document.ocr_raw_response,
+        float(document.ocr_confidence) if document.ocr_confidence else None,
+        document=document,
+        db=db,
     )
     issued = _at_issued(document, db)
     at_typed = _column_at_type(document) is not None

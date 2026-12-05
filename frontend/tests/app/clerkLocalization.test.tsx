@@ -53,6 +53,13 @@ describe('Clerk sign-in and sign-up language', () => {
     expect(localization?.signIn?.protectCheck?.title).toBe('A verificar o pedido');
     expect(ptPT.formFieldInputPlaceholder__signUpPassword).toBeUndefined();
     expect(localization?.formFieldInputPlaceholder__password).toBe(ptPT.formFieldInputPlaceholder__password);
+    expect(localization?.signUp?.continue?.title).toBe('Preencha os campos em falta');
+    expect(localization?.signIn?.alternativeMethods?.getHelp?.content).not.toMatch(/ajudar-te/);
+    expect(localization?.unstable__errors?.oauth_access_denied).toBe('Não autorizou o acesso à conta.');
+    expect(localization?.unstable__errors?.external_account_not_found).toMatch(/Conta não encontrada/);
+    expect(localization?.unstable__errors?.ticket_expired_code).toMatch(/expirou/);
+    expect(localization?.unstable__errors?.ticket_invalid_code).toMatch(/já não é válida/);
+    expect(localization?.unstable__errors?.too_many_unverified_identifications).toMatch(/verificações pendentes/);
 
     const signUp = readFileSync(
       path.resolve(__dirname, '../../app/sign-up/[[...sign-up]]/page.tsx'),

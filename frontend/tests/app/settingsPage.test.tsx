@@ -60,10 +60,13 @@ describe('/settings', () => {
     expect(screen.queryByText('Nome')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Zona de perigo' })).toHaveClass('text-sm', 'font-semibold');
-    expect(screen.getByRole('link', { name: 'Enviar feedback' })).toHaveAttribute(
+    const feedback = screen.getByRole('link', { name: 'Enviar feedback' });
+    expect(feedback).toHaveAttribute(
       'href',
       'mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow',
     );
+    expect(feedback.className).toContain('focus-visible:ring-[#143D32]');
+    expect(screen.getByText('contacto@invoflow.pt')).toBeInTheDocument();
   });
 
   it('links bottom-nav Conta to /settings, with no header avatar link and no Sair button', async () => {
@@ -386,6 +389,33 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
     });
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(onDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the backend detail when the erase only partly finishes', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    const detail = 'Os documentos e os ficheiros foram apagados, mas a conta de acesso não. Tente novamente.';
+    render(
+      <DeleteAccountSheet
+        onClose={vi.fn()}
+        onDelete={vi.fn().mockRejectedValue({ status: 502, message: detail })}
+        onDeleted={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    const input = screen.getByLabelText('Escreva ELIMINAR para confirmar');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(document.getElementById('delete-account-error')).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog', { name: 'Eliminar a conta?' })).toHaveAccessibleDescription(DELETE_ACCOUNT_BODY);
+
+    fireEvent.change(input, { target: { value: 'ELIMINAR' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar conta' }));
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(detail);
+    expect(document.activeElement).toBe(input);
+    expect(input).toHaveProperty('readOnly', false);
   });
 
   it('keeps the sheet open with an alert when deletion fails', async () => {
