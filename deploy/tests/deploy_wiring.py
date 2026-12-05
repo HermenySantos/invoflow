@@ -1,7 +1,8 @@
 """Check how .github/workflows/deploy.yml wires deploy/apply-caddy.sh into the rollout.
 
 Running this file also runs the RESEND_API_KEY upsert (add, replace, empty no-op,
-values containing /, +, and =). deploy_wiring_mutations.py calls check() only.
+export lines, CRLF, symlink, rejected values, and a failed awk).
+deploy_wiring_mutations.py calls check() and check_resend_upsert().
 
 Run: python deploy/tests/deploy_wiring.py [path/to/deploy.yml]   (needs PyYAML)
 
@@ -249,19 +250,47 @@ def check(workflow_text: str) -> list[tuple[str, bool, str]]:
     with_ = rollout.get("with") or {}
     step_env = rollout.get("env") or {}
     envs = [p.strip() for p in str(with_.get("envs", "")).split(",") if p.strip()]
-    add("rollout passes RESEND_API_KEY via envs", "RESEND_API_KEY" in envs, f"envs: {envs}")
+    stages = [
+        i for i, s in enumerate(steps)
+        if "cat > /opt/invoflow/.resend.tmp" in str(s.get("run") or "")
+    ]
+    add("a stage step streams RESEND_API_KEY over ssh stdin", len(stages) == 1, f"{len(stages)} stage steps")
+    if stages:
+        stage = steps[stages[0]]
+        stage_run = str(stage.get("run") or "")
+        stage_env = stage.get("env") or {}
+        add("the stage step runs after copy and before rollout", copies[0] < stages[0] < rollouts[0],
+            f"copy {copies[0]} stage {stages[0]} rollout {rollouts[0]}")
+        add("stage step has no continue-on-error", not stage.get("continue-on-error"),
+            f"continue-on-error: {stage.get('continue-on-error')!r}")
+        add("stage step is not disabled (if: false)", not falsy_if(stage.get("if")), f"if: {stage.get('if')!r}")
+        add(
+            "stage env maps RESEND_API_KEY from the repository secret",
+            str(stage_env.get("RESEND_API_KEY", "")).strip() == "${{ secrets.RESEND_API_KEY }}",
+            f"env RESEND_API_KEY: {stage_env.get('RESEND_API_KEY')!r}",
+        )
+        add("stage accepts a new host key", "StrictHostKeyChecking=accept-new" in stage_run, "missing accept-new")
+        add("stage keeps the ssh key mode 600", "chmod(0o600)" in stage_run, "key file is not chmod 600")
+        add("stage does not expand RESEND_API_KEY in the shell", not _resend_shell_expansion(stage_run), "shell expansion")
+        add("stage does not enable set -x", "set -x" not in stage_run, "set -x")
+    add("rollout envs does not include RESEND_API_KEY", "RESEND_API_KEY" not in envs, f"envs: {envs}")
+    add("rollout env does not carry RESEND_API_KEY", "RESEND_API_KEY" not in step_env, "ssh-action env")
+    add("rollout script does not expand RESEND_API_KEY", not _resend_shell_expansion(raw), "shell expansion")
+    add("rollout script does not embed the Resend secret", "secrets.RESEND_API_KEY" not in raw, "secret in script")
+    add("rollout does not pass the key to awk -v", "awk -v" not in raw, "awk -v")
+    add("rollout does not enable set -x", "set -x" not in raw, "set -x")
+    add("awk failure is not ignored", "<<'AWK' ||" not in raw and "\nAWK ||" not in raw, "|| after awk")
+    add("upsert uses umask 077", "umask 077" in raw, "umask")
+    add("upsert trap removes the temp files", 'trap \'rm -f "$resend_tmp" "$resend_src"\' EXIT' in raw, "trap")
+    add("upsert chmod 600 on the env target", 'chmod 600 "$env_target"' in raw, "chmod")
+    add("upsert mktemp is beside .env", 'mktemp "$env_dir/.env.XXXXXX"' in raw, "mktemp")
     add(
-        "rollout env maps RESEND_API_KEY from the repository secret",
-        str(step_env.get("RESEND_API_KEY", "")).strip() == "${{ secrets.RESEND_API_KEY }}",
-        f"env RESEND_API_KEY: {step_env.get('RESEND_API_KEY')!r}",
+        "upsert matches export and spaced RESEND_API_KEY assignments",
+        "export[[:space:]]+" in raw and "RESEND_API_KEY[[:space:]]*=" in raw,
+        "regex",
     )
-    add(
-        "rollout script does not embed the Resend secret",
-        "secrets.RESEND_API_KEY" not in raw,
-        "the secret is expanded into the script, which the action prints",
-    )
-    echoed = re.search(r"\b(?:echo|printf)\b[^\n]*RESEND_API_KEY", raw)
-    add("rollout does not echo RESEND_API_KEY", not echoed, echoed.group(0) if echoed else "")
+    add("upsert accepts only re_ keys", "re_[A-Za-z0-9_]+" in raw, "pattern")
+    add("upsert refuses an empty awk result", '[ ! -s "$resend_tmp" ]' in raw, "empty guard")
     add(
         "rollout debug is off so envs are not printed",
         not truthy(with_.get("debug")),
@@ -281,6 +310,10 @@ def check(workflow_text: str) -> list[tuple[str, bool, str]]:
     sed_resend = re.search(r"\bsed\b[^\n]*RESEND_API_KEY|RESEND_API_KEY[^\n]*\bsed\b", raw)
     add("RESEND_API_KEY is not written with sed", not sed_resend, sed_resend.group(0) if sed_resend else "")
     return results
+
+
+def _resend_shell_expansion(text: str) -> bool:
+    return bool(re.search(r"\$\{?RESEND_API_KEY\b", text))
 
 
 RESEND_START = "# resend-upsert: start\n"
@@ -306,42 +339,65 @@ def resend_upsert_block(script: str) -> str:
     return script[start + len(RESEND_START) : end]
 
 
-def run_resend_upsert(block: str, content: bytes | None, value: str | None, mode: int = 0o640):
-    """Run the rollout's upsert in a temp directory. value None means unset."""
+def run_resend_upsert(
+    block: str,
+    content: bytes | None,
+    value: str | None,
+    mode: int = 0o640,
+    prefix: str = "",
+    setup=None,
+):
+    """Run the rollout upsert. value None means no staged file. The value is not exported."""
     import os
     import stat
     import subprocess
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
-        env_path = Path(tmp) / ".env"
-        before_mtime = None
-        if content is not None:
+        root = Path(tmp)
+        if setup:
+            setup(root)
+        env_path = root / ".env"
+        if content is not None and not env_path.exists() and setup is None:
             env_path.write_bytes(content)
             os.chmod(env_path, mode)
-            before_mtime = env_path.stat().st_mtime_ns
+        before = env_path.read_bytes() if env_path.exists() else None
+        before_mode = stat.S_IMODE(env_path.lstat().st_mode) if env_path.exists() or env_path.is_symlink() else None
+        before_mtime = env_path.lstat().st_mtime_ns if env_path.exists() or env_path.is_symlink() else None
+        was_link = env_path.is_symlink()
+        link_target = os.readlink(env_path) if was_link else None
+        if value is not None:
+            staged = root / ".resend.tmp"
+            staged.write_bytes(value.encode())
+            os.chmod(staged, 0o600)
         env = os.environ.copy()
         env.pop("RESEND_API_KEY", None)
-        if value is not None:
-            env["RESEND_API_KEY"] = value
         proc = subprocess.run(
-            ["bash", "-c", "set -e\n" + block],
+            ["bash", "-c", "set -e\n" + prefix + block],
             cwd=tmp,
             env=env,
             capture_output=True,
             text=True,
         )
-        exists = env_path.exists()
+        exists = env_path.exists() or env_path.is_symlink()
         return {
             "code": proc.returncode,
             "stdout": proc.stdout,
             "stderr": proc.stderr,
             "exists": exists,
-            "content": env_path.read_bytes() if exists else None,
-            "mode": stat.S_IMODE(env_path.stat().st_mode) if exists else None,
-            "mtime": env_path.stat().st_mtime_ns if exists else None,
+            "content": env_path.read_bytes() if exists and not env_path.is_symlink() else (
+                env_path.read_bytes() if exists else None
+            ),
+            "mode": stat.S_IMODE(env_path.stat().st_mode) if exists and not env_path.is_symlink() else (
+                stat.S_IMODE(env_path.stat().st_mode) if exists else None
+            ),
+            "mtime": env_path.lstat().st_mtime_ns if env_path.is_symlink() or env_path.exists() else None,
+            "before": before,
+            "before_mode": before_mode,
             "before_mtime": before_mtime,
-            "names": sorted(p.name for p in Path(tmp).iterdir()),
+            "symlink": env_path.is_symlink(),
+            "link_target": os.readlink(env_path) if env_path.is_symlink() else link_target,
+            "names": sorted(p.name for p in root.iterdir()),
         }
 
 
@@ -356,8 +412,16 @@ def _leak(result: dict, value: str | None) -> str:
     return f"value leaked to {', '.join(leaked)}" if leaked else ""
 
 
+def _quiet(result: dict, value: str | None) -> bool:
+    if _leak(result, value):
+        return False
+    if value and "\n" in value and value.split("\n", 1)[1] in (result["stdout"] + result["stderr"]):
+        return False
+    return ".resend.tmp" not in result["names"] and not any(name.startswith(".env.") for name in result["names"])
+
+
 def check_resend_upsert(workflow_text: str) -> list[tuple[str, bool, str]]:
-    """Run the rollout upsert: add, replace, empty no-op, and / + = in the value."""
+    """Run the rollout upsert: add, replace, empty no-op, validation, CRLF, symlink, awk failure."""
     results: list[tuple[str, bool, str]] = []
 
     def add(name, ok, why=""):
@@ -369,62 +433,136 @@ def check_resend_upsert(workflow_text: str) -> list[tuple[str, bool, str]]:
         add("resend upsert block is present", False, str(exc).splitlines()[0])
         return results
 
-    original = b"DOMAIN=invoflow.example.pt\nIMAGE_TAG=abc\n"
-    added = run_resend_upsert(block, original, "re_added")
+    original = b"DOMAIN=invoflow.example.pt\nIMAGE_TAG=abc\nRESEND_API_KEY_OLD=re_keep_old\n# RESEND_API_KEY=re_commented\n"
+    added = run_resend_upsert(block, original, "re_Ab9_x")
     add(
-        "upsert adds RESEND_API_KEY",
+        "upsert adds RESEND_API_KEY and keeps look-alikes",
         added["code"] == 0
-        and added["content"] == original + b"RESEND_API_KEY=re_added\n"
+        and added["content"] == original + b"RESEND_API_KEY=re_Ab9_x\n"
         and added["mode"] == 0o600
-        and added["names"] == [".env"]
-        and not _leak(added, "re_added"),
-        f"code={added['code']} mode={added['mode']} names={added['names']} "
-        f"content={added['content']!r} stderr={added['stderr']!r} {_leak(added, 're_added')}",
+        and _quiet(added, "re_Ab9_x"),
+        f"code={added['code']} mode={added['mode']} names={added['names']} content={added['content']!r} {_leak(added, 're_Ab9_x')}",
     )
 
-    replaced_src = b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=old\nIMAGE_TAG=abc\n"
-    replaced = run_resend_upsert(block, replaced_src, "re_new")
+    replaced_src = b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=re_old\nIMAGE_TAG=abc\n"
+    replaced = run_resend_upsert(block, replaced_src, "re_New_1")
     add(
         "upsert replaces RESEND_API_KEY",
         replaced["code"] == 0
-        and replaced["content"] == b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=re_new\nIMAGE_TAG=abc\n"
+        and replaced["content"] == b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=re_New_1\nIMAGE_TAG=abc\n"
         and replaced["mode"] == 0o600
-        and not _leak(replaced, "re_new"),
-        f"code={replaced['code']} content={replaced['content']!r} {_leak(replaced, 're_new')}",
+        and _quiet(replaced, "re_New_1"),
+        f"code={replaced['code']} content={replaced['content']!r} {_leak(replaced, 're_New_1')}",
     )
 
-    kept = b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=keep-me\n"
+    exported = b"APP=1\nRESEND_API_KEY=re_first\nexport RESEND_API_KEY=re_exported\n  RESEND_API_KEY=re_spaced\n"
+    export_run = run_resend_upsert(block, exported, "re_Kept_9")
+    add(
+        "upsert collapses export and spaced RESEND_API_KEY lines",
+        export_run["code"] == 0
+        and export_run["content"] == b"APP=1\nRESEND_API_KEY=re_Kept_9\n"
+        and b"re_exported" not in export_run["content"]
+        and _quiet(export_run, "re_Kept_9"),
+        f"content={export_run['content']!r}",
+    )
+
+    kept = b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=re_keep\n"
     empty = run_resend_upsert(block, kept, "", mode=0o640)
-    missing = run_resend_upsert(block, None, "")
     unset = run_resend_upsert(block, kept, None, mode=0o640)
     add(
-        "empty RESEND_API_KEY leaves .env untouched",
+        "empty or unset RESEND_API_KEY leaves .env untouched",
         empty["code"] == 0
         and empty["content"] == kept
         and empty["mode"] == 0o640
         and empty["mtime"] == empty["before_mtime"]
-        and missing["code"] == 0
-        and not missing["exists"]
         and unset["code"] == 0
         and unset["content"] == kept
         and unset["mode"] == 0o640
-        and unset["mtime"] == unset["before_mtime"],
-        f"empty content={empty['content']!r} mode={empty['mode']} mtime_changed={empty['mtime'] != empty['before_mtime']}; "
-        f"missing exists={missing['exists']} code={missing['code']}; "
-        f"unset content={unset['content']!r} mode={unset['mode']}",
+        and unset["mtime"] == unset["before_mtime"]
+        and _quiet(empty, None)
+        and _quiet(unset, None),
+        f"empty mode={empty['mode']} mtime_changed={empty['mtime'] != empty['before_mtime']} content={empty['content']!r}; "
+        f"unset mode={unset['mode']} content={unset['content']!r}",
     )
 
-    special = "re_/+/=="
-    special_src = b"DOMAIN=invoflow.example.pt\n# RESEND_API_KEY=comment\nRESEND_API_KEY=old\nRESEND_API_KEY=stale\n"
-    special_run = run_resend_upsert(block, special_src, special)
-    expected = b"DOMAIN=invoflow.example.pt\n# RESEND_API_KEY=comment\nRESEND_API_KEY=" + special.encode() + b"\n"
+    same = run_resend_upsert(block, kept, "re_keep", mode=0o644)
     add(
-        "upsert keeps / + = and drops a duplicate key",
-        special_run["code"] == 0
-        and special_run["content"] == expected
-        and special_run["mode"] == 0o600
-        and not _leak(special_run, special),
-        f"code={special_run['code']} content={special_run['content']!r} {_leak(special_run, special)}",
+        "unchanged key still ends mode 600",
+        same["code"] == 0 and same["content"] == kept and same["mode"] == 0o600 and _quiet(same, "re_keep"),
+        f"mode={same['mode']} content={same['content']!r}",
+    )
+
+    crlf_src = b"A=1\r\nRESEND_API_KEY=re_old\r\nB=2\r\n"
+    crlf = run_resend_upsert(block, crlf_src, "re_New_1")
+    add(
+        "upsert keeps CRLF line endings",
+        crlf["code"] == 0 and crlf["content"] == b"A=1\r\nRESEND_API_KEY=re_New_1\r\nB=2\r\n" and _quiet(crlf, "re_New_1"),
+        f"content={crlf['content']!r}",
+    )
+
+    def link_setup(root: Path) -> None:
+        real = root / "real.env"
+        real.write_bytes(b"APP=1\n")
+        real.chmod(0o600)
+        (root / ".env").symlink_to("real.env")
+
+    linked = run_resend_upsert(block, None, "re_New_1", setup=link_setup)
+    add(
+        "upsert writes through a symlinked .env",
+        linked["code"] == 0
+        and linked["symlink"]
+        and linked["link_target"] == "real.env"
+        and linked["content"] == b"APP=1\nRESEND_API_KEY=re_New_1\n"
+        and "real.env" in linked["names"]
+        and _quiet(linked, "re_New_1"),
+        f"code={linked['code']} symlink={linked['symlink']} target={linked['link_target']} content={linked['content']!r} names={linked['names']}",
+    )
+
+    created = run_resend_upsert(block, None, "re_New_1")
+    add(
+        "upsert creates a missing .env",
+        created["code"] == 0
+        and created["content"] == b"RESEND_API_KEY=re_New_1\n"
+        and created["mode"] == 0o600
+        and _quiet(created, "re_New_1"),
+        f"code={created['code']} mode={created['mode']} content={created['content']!r}",
+    )
+
+    for label, bad in (
+        ("slash plus equals", "re_/+/=="),
+        ("newline", "re_x\nDATABASE_URL=postgres://evil"),
+        ("whitespace", " "),
+        ("dollar", "re_$HOME_x"),
+    ):
+        base = b"APP=1\n"
+        failed = run_resend_upsert(block, base, bad, mode=0o644)
+        secret_quiet = True if bad.strip() == "" else _quiet(failed, bad)
+        add(
+            f"invalid RESEND_API_KEY ({label}) leaves .env unchanged",
+            failed["code"] != 0
+            and failed["content"] == base
+            and failed["mode"] == 0o644
+            and secret_quiet
+            and "malformed" in failed["stderr"]
+            and ".resend.tmp" not in failed["names"],
+            f"code={failed['code']} mode={failed['mode']} content={failed['content']!r} stderr={failed['stderr']!r} {_leak(failed, bad)}",
+        )
+
+    wiped = run_resend_upsert(
+        block,
+        b"SECRET=keep\n",
+        "re_New_1",
+        mode=0o644,
+        prefix="awk() { printf 'WIPED\\n'; return 2; }\n",
+    )
+    add(
+        "a failed awk does not replace .env",
+        wiped["code"] != 0
+        and wiped["content"] == b"SECRET=keep\n"
+        and wiped["mode"] == 0o644
+        and b"WIPED" not in (wiped["content"] or b"")
+        and _quiet(wiped, "re_New_1"),
+        f"code={wiped['code']} mode={wiped['mode']} content={wiped['content']!r} stderr={wiped['stderr']!r} names={wiped['names']}",
     )
     return results
 

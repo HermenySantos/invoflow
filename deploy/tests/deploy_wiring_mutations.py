@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import sys
 
-from deploy_wiring import DEFAULT_WORKFLOW, check
+from deploy_wiring import DEFAULT_WORKFLOW, check, check_resend_upsert
 
 V = "            bash apply-caddy.sh validate\n"
 A = "            bash apply-caddy.sh apply\n"
@@ -19,7 +19,7 @@ SET_E = "            set -e\n"
 COPY_IF = "      - name: Copy stack files\n        if: env.DEPLOY_HOST != ''\n"
 ROLL_IF = "      - name: Roll out\n        if: env.DEPLOY_HOST != ''\n"
 OVERWRITE = "          overwrite: true\n"
-ENVS = "          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER,RESEND_API_KEY\n"
+ENVS = "          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER\n"
 READY_FOR = "            for i in $(seq 1 30); do\n"
 
 
@@ -82,13 +82,29 @@ MUST_FAIL = {
     "overwrite: false": sub(OVERWRITE, "          overwrite: false\n"),
     "overwrite moved to the rollout step": move_overwrite_to_rollout,
     "apply-caddy.sh dropped from source": sub("deploy/Caddyfile,deploy/apply-caddy.sh,", "deploy/Caddyfile,"),
-    "RESEND_API_KEY dropped from envs": sub(ENVS, "          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER\n"),
+    "RESEND_API_KEY added to envs": sub(ENVS, "          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER,RESEND_API_KEY\n"),
     "RESEND_API_KEY secret mapping removed": sub(
         "          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}\n", ""
     ),
     "RESEND_API_KEY echoed": sub(
         "            # resend-upsert: start\n",
         "            echo \"$RESEND_API_KEY\"\n            # resend-upsert: start\n",
+    ),
+    "awk -v exposes RESEND_API_KEY": sub(
+        'awk -f - "$awk_input" > "$resend_tmp" <<\'AWK\'\n',
+        'awk -v value="$RESEND_API_KEY" -f - "$awk_input" > "$resend_tmp" <<\'AWK\'\n',
+    ),
+    "|| true after awk": sub("<<'AWK'\n", "<<'AWK' || true\n"),
+    "regex drops the equals": sub("RESEND_API_KEY[[:space:]]*=", "RESEND_API_KEY"),
+    "drop chmod 600 on the env target": sub('                chmod 600 "$env_target"\n', ""),
+    "drop upsert umask 077": sub(
+        "              umask 077\n              if [ -L .env ]; then\n",
+        "              if [ -L .env ]; then\n",
+    ),
+    "drop upsert trap": sub("              trap 'rm -f \"$resend_tmp\" \"$resend_src\"' EXIT\n", ""),
+    "set -x before upsert": sub(
+        "            # resend-upsert: start\n",
+        "            set -x\n            # resend-upsert: start\n",
     ),
 }
 
@@ -114,7 +130,8 @@ def main() -> int:
     for expect_ok, cases in ((False, MUST_FAIL), (True, MUST_PASS)):
         for name, edit in cases.items():
             try:
-                results = check(edit(base))
+                edited = edit(base)
+                results = check(edited) + check_resend_upsert(edited)
             except LookupError as exc:
                 print(f"STALE {name}: {exc}")
                 bad += 1
