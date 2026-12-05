@@ -3,7 +3,9 @@
 import { FormEvent, Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './demand.css';
-import { parseRetryAfter } from '@/lib/rateLimit';
+import { parseRetryAfter, RATE_LIMIT_HOUR_FALLBACK_SECONDS, useRetryCountdown } from '@/lib/rateLimit';
+import { softDisabled } from '@/lib/softDisabled';
+import { RateLimitNotice } from '@/components/RateLimitNotice';
 import { LANG_KEY, LandingLang, landingCopy } from './copy';
 
 type Copy = (typeof landingCopy)['pt'];
@@ -144,20 +146,6 @@ function emailProblem(value: string, t: Copy) {
 }
 
 function failureMessage(response: Response, t: Copy) {
-  if (response.status === 429) {
-    const seconds = parseRetryAfter(response.headers.get('Retry-After'));
-    // A 5/hour limit counts down in seconds (often a few thousand). From two
-    // minutes up, say minutes. The hour sentence stays for a full hour or more,
-    // so the form never shows a raw multi-thousand-second count.
-    if (seconds != null && seconds < 3600) {
-      if (seconds >= 120) {
-        const minutes = Math.ceil(seconds / 60);
-        return t.errorRateLimitMinutes.replace('{minutes}', String(minutes));
-      }
-      return t.errorRateLimitSeconds.replace('{seconds}', String(seconds));
-    }
-    return t.errorRateLimitHour;
-  }
   if (response.status === 400 || response.status === 413) return t.errorEmailRejected;
   return t.errorSend;
 }
@@ -167,6 +155,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
   const [consent, setConsent] = useState(false);
   const [extra, setExtra] = useState('');
   const [errors, setErrors] = useState<{ email?: string; consent?: string; form?: string }>({});
+  const { seconds: rateWaitSeconds, start: startRateWait, clear: clearRateWait } = useRetryCountdown();
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
   const [submitted, setSubmitted] = useState('');
@@ -176,7 +165,8 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
 
   useEffect(() => {
     setErrors({});
-  }, [lang]);
+    clearRateWait();
+  }, [lang, clearRateWait]);
 
   useEffect(() => {
     if (done) {
@@ -194,6 +184,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sending || rateWaitSeconds !== null) return;
     const data = new FormData(event.currentTarget);
     const emailValue = String(data.get('email') ?? '');
     const extraValue = String(data.get('extra') ?? '');
@@ -223,6 +214,13 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
         }),
       });
       if (!response.ok) {
+        if (response.status === 429) {
+          const seconds = parseRetryAfter(response.headers.get('Retry-After')) ?? RATE_LIMIT_HOUR_FALLBACK_SECONDS;
+          setErrors({});
+          startRateWait(seconds);
+          setSending(false);
+          return;
+        }
         setErrors({ form: failureMessage(response, t) });
         setSending(false);
         return;
@@ -320,8 +318,14 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
           <p className="error" id="err-consent" role="alert">{errors.consent}</p>
         </div>
         <p className="error" id="err-form" role="alert">{errors.form}</p>
+        <RateLimitNotice seconds={rateWaitSeconds} lang={lang} />
         <p className="sr-only" id="sending" aria-live="polite">{sending ? t.sending : ''}</p>
-        <button className="btn btn--primary btn--lg btn--block" id="submit-pilot" type="submit" disabled={sending}>
+        <button
+          className="btn btn--primary btn--lg btn--block"
+          id="submit-pilot"
+          type="submit"
+          {...softDisabled(sending || rateWaitSeconds !== null)}
+        >
           {t.cta}
         </button>
         <p className="formcard__fine">{t.formFine}</p>

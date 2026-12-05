@@ -10,7 +10,7 @@ import {
   SAVE_UNREACHABLE_ERROR,
   saveErrorMessage,
 } from '@/lib/saveError';
-import { rateLimitSaveStatus } from '@/lib/rateLimitCopy';
+import { rateLimitPhrase } from '@/lib/rateLimitCopy';
 
 const EDIT_BUSY =
   'Está a decorrer uma importação do e-Fatura nesta conta. As alterações não foram ' +
@@ -201,12 +201,13 @@ describe('saveErrorMessage', () => {
     expect(saveErrorMessage({ status: 503, message: EDIT_BUSY }, true)).toBe(EDIT_BUSY);
   });
 
-  it('names the wait on a 429 and says the changes were not saved, never SAVE_GENERIC_ERROR', () => {
+  it('names the wait on a 429 with one sentence and hides the backend detail', () => {
     const detail = 'Demasiados pedidos. Aguarde 17 s e tente novamente.';
     const withHeader = saveErrorMessage({ status: 429, message: detail, retryAfter: 42 }, false);
-    expect(withHeader).toBe(rateLimitSaveStatus(42));
+    expect(withHeader).toBe(rateLimitPhrase(42));
     expect(withHeader).not.toBe(SAVE_GENERIC_ERROR);
+    expect(withHeader).not.toContain('Demasiados pedidos');
     expect(withHeader).not.toMatch(/Tente (novamente|outra vez)/i);
-    expect(saveErrorMessage({ status: 429, message: detail }, false)).toBe(rateLimitSaveStatus(17));
+    expect(saveErrorMessage({ status: 429, message: detail }, false)).toBe(rateLimitPhrase(17));
   });
 });

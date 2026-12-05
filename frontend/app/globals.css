@@ -617,3 +617,20 @@ main#main-content:has([data-testid="receipt-form-column"]:focus-within) {
     left: calc(-1 * (510px + 1.5rem));
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .animate-pulse {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}
+
+/* aria-disabled must not fade the label below 4.5:1. */
+.btn[aria-disabled="true"] {
+  opacity: 1;
+}

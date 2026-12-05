@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import type { Document } from '@/lib/api';
@@ -12,7 +12,6 @@ import {
 import ReceiptDetailPage from '@/app/receipts/[id]/page';
 import { getUseParamsMock } from '../navigationState';
 import { expectEmptyRegion, expectRegionSays, getRateLimitRegion } from '../rateLimitRegion';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { expectAvailable, expectCountingDown, expectHeld } from '../softDisabled';
 
 const ENGLISH_WORDS =
@@ -152,7 +151,7 @@ describe('receipt page save error copy from the API', () => {
           ),
         );
       });
-      const waiting = await screen.findByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+      const waiting = await screen.findByRole('button', { name: 'Guardar e confirmar' });
       expect(waiting).toBe(save);
       expectCountingDown(save, 3);
       fireEvent.click(save);
@@ -195,16 +194,16 @@ describe('receipt page save error copy from the API', () => {
       const notice = await screen.findByTestId('rate-limit-notice');
       const region = getRateLimitRegion();
       expect(region).toBe(regionBefore);
-      expect(region).toContainElement(notice);
-      expectRegionSays(region, 'As alterações não foram guardadas.');
-      expect(notice).toHaveTextContent(
-        'As alterações não foram guardadas. Aguarde um momento. Pode tentar de novo dentro de 3 s.',
-      );
+      expect(region).not.toContainElement(notice);
+      await waitFor(() => expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.'));
+      expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
+      expect(notice.textContent).not.toContain('Demasiados pedidos');
+      expect(notice.textContent).not.toContain('As alterações não foram guardadas');
       expect(notice.textContent).not.toMatch(/Tente (novamente|outra vez)/i);
       expect(screen.queryByText(SAVE_GENERIC_ERROR)).not.toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-      const button = screen.getByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+      const button = screen.getByRole('button', { name: 'Está correto' });
       expect(button).toBe(saveButton);
       expectCountingDown(button, 3);
       act(() => vi.advanceTimersByTime(1000));

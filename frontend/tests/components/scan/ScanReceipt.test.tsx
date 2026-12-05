@@ -13,7 +13,6 @@ vi.mock('@/lib/api', () => ({
 import { ScanReceipt } from '@/components/scan/ScanReceipt';
 import { api } from '@/lib/api';
 import { expectEmptyRegion, expectRegionSays, getRateLimitRegion } from '../../rateLimitRegion';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { expectAvailable, expectCountingDown } from '../../softDisabled';
 
 const FORMAT_MESSAGE =
@@ -195,20 +194,22 @@ describe('ScanReceipt when the upload is rate limited (429)', () => {
     upload.focus();
     fireEvent.click(upload);
 
-    const notice = await screen.findByRole('status');
+    await waitFor(() =>
+      expectRegionSays(regionBefore, 'Pode tentar novamente daqui a 3 segundos.'),
+    );
+    const notice = getRateLimitRegion();
     expect(notice).toBe(regionBefore);
     expect(notice).toHaveAttribute('aria-atomic', 'true');
-    expectRegionSays(notice, 'O ficheiro continua selecionado.');
-    expect(notice).toHaveTextContent(
-      'O ficheiro continua selecionado. Aguarde um momento. Pode tentar de novo dentro de 3 s.',
-    );
+    expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
+    expect(notice.textContent).not.toContain('Demasiados pedidos');
+    expect(notice.textContent).not.toContain('O ficheiro continua selecionado');
     expect(notice.textContent).not.toMatch(/Tente (novamente|outra vez)/i);
     expect(notice.className).not.toMatch(/red|danger/);
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
     // The file is still selected: its preview stays and no reselect is needed.
     expect(screen.getByRole('img', { name: 'Pré-visualização' })).toBeInTheDocument();
 
-    const button = screen.getByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+    const button = screen.getByRole('button', { name: 'Carregar' });
     expect(button).toBe(upload);
     expectCountingDown(button, 3);
     expect(notice).not.toContainElement(button);
@@ -217,7 +218,10 @@ describe('ScanReceipt when the upload is rate limited (429)', () => {
     act(() => vi.advanceTimersByTime(1000));
     expectCountingDown(button, 2);
     expect(screen.getByRole('status')).toBe(notice);
-    expect(notice).toHaveTextContent('dentro de 3 s');
+    expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
+    expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+      'Pode tentar novamente daqui a 2 segundos.',
+    );
 
     act(() => vi.advanceTimersByTime(1000));
     expectCountingDown(button, 1);
@@ -266,7 +270,7 @@ describe('ScanReceipt keeps one 429 region on /scan (ARIA22, QA S-1)', () => {
     pick('nota.heic');
     expect(getRateLimitRegion()).toBe(region);
     fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
-    await waitFor(() => expect(region).toHaveTextContent('dentro de 5 s'));
+    await waitFor(() => expect(region).toHaveTextContent('Pode tentar novamente daqui a 5 segundos.'));
 
     // Cancel during the wait: the region is not removed, and it empties (nothing new to announce).
     act(() => vi.advanceTimersByTime(1000));
@@ -283,9 +287,9 @@ describe('ScanReceipt keeps one 429 region on /scan (ARIA22, QA S-1)', () => {
 
     // The next 429 lands in the region that was already there.
     fireEvent.click(upload);
-    await waitFor(() => expect(region).toHaveTextContent('dentro de 2 s'));
+    await waitFor(() => expect(region).toHaveTextContent('Pode tentar novamente daqui a 2 segundos.'));
     expect(getRateLimitRegion()).toBe(region);
-    expectRegionSays(region, 'O ficheiro continua selecionado.');
+    expectRegionSays(region, 'Pode tentar novamente daqui a 2 segundos.');
   });
 });
 

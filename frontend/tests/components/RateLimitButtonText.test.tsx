@@ -5,31 +5,30 @@ import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { visibleText } from '../softDisabled';
 
 describe('RateLimitButtonText', () => {
-  it('names the button with the locked COPY-TOKENS-v1 §4a token, from content, while the seconds tick', () => {
-    expect(RATE_LIMIT_BUTTON_LABEL).toBe('Tentar de novo (aguarde um momento)');
+  it('names the button with the plain label and no countdown', () => {
+    expect(RATE_LIMIT_BUTTON_LABEL).toBe('Tentar de novo');
     const { rerender } = render(
-      <button type="button" aria-disabled="true" className="btn-primary gap-2">
-        <RateLimitButtonText seconds={45} />
+      <button type="button" aria-disabled="true">
+        <RateLimitButtonText />
       </button>,
     );
     const button = screen.getByRole('button');
-    for (const seconds of [45, 44, 43]) {
-      rerender(
-        <button type="button" aria-disabled="true" className="btn-primary gap-2">
-          <RateLimitButtonText seconds={seconds} />
-        </button>,
-      );
-      expect(screen.getByRole('button')).toBe(button);
-      expect(button).toHaveAccessibleName('Tentar de novo (aguarde um momento)');
-      expect(visibleText(button)).toBe(`Tentar de novo em ${seconds} s`);
-      expect(button.querySelector('[aria-label]')).toBeNull();
-    }
+    rerender(
+      <button type="button" aria-disabled="true">
+        <RateLimitButtonText />
+      </button>,
+    );
+    expect(screen.getByRole('button')).toBe(button);
+    expect(button).toHaveAccessibleName('Tentar de novo');
+    expect(visibleText(button)).toBe('Tentar de novo');
+    expect(visibleText(button)).not.toMatch(/\d|em \d|s\b/);
+    expect(button.querySelector('[aria-label]')).toBeNull();
   });
 
-  it('renders one flex item, so a gap-* button keeps the spaces between the parts', () => {
+  it('renders one flex item, so a gap-* button keeps a single label', () => {
     render(
       <button type="button" className="gap-2">
-        <RateLimitButtonText seconds={3} />
+        <RateLimitButtonText />
       </button>,
     );
     expect(screen.getByRole('button').children).toHaveLength(1);

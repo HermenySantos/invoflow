@@ -8,7 +8,6 @@ import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import { hardNavigate } from '@/lib/navigate';
 import { expectEmptyRegion, expectRegionSays, getRateLimitRegion } from '../rateLimitRegion';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { expectAvailable, expectCountingDown, expectHeld } from '../softDisabled';
 
 const replace = vi.fn();
@@ -320,10 +319,11 @@ describe('Exportar os meus dados', () => {
       });
 
       const account = document.getElementById('account-heading')?.closest('section');
-      expect(account).toHaveAttribute('aria-busy', 'true');
+      expect(account).not.toHaveAttribute('aria-busy');
       const placeholder = document.querySelector('div.mt-4.h-11');
       expect(placeholder).not.toBeNull();
       expect(placeholder).toHaveAttribute('aria-hidden', 'true');
+      expect(placeholder).toHaveAttribute('aria-busy', 'true');
       expect(placeholder).toHaveClass(
         'mt-4',
         'flex',
@@ -338,19 +338,74 @@ describe('Exportar os meus dados', () => {
       const spinner = placeholder?.querySelector('.animate-spin');
       expect(spinner).not.toBeNull();
       expect(spinner).toHaveClass('h-4', 'w-4', 'text-gray-900', 'opacity-0', 'motion-reduce:animate-none');
-      const loading = screen.getByText('A carregar…');
-      expect(loading.closest('[role="status"]')).not.toBeNull();
-      expect(placeholder?.contains(loading)).toBe(false);
+      const status = screen.getByTestId('account-pending-status');
+      expect(status).toHaveAttribute('role', 'status');
+      expect(status).toHaveClass('sr-only');
+      expect(status).toHaveTextContent('');
+      expect(placeholder?.contains(status)).toBe(false);
+      let node: HTMLElement | null = status;
+      while (node) {
+        expect(node.getAttribute('aria-busy')).not.toBe('true');
+        node = node.parentElement;
+      }
+      const slotClass = placeholder?.className;
       expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
 
       await act(async () => {
         vi.advanceTimersByTime(299);
       });
       expect(spinner).toHaveClass('opacity-0');
+      expect(status).toHaveTextContent('');
       await act(async () => {
         vi.advanceTimersByTime(1);
       });
       expect(spinner).not.toHaveClass('opacity-0');
+      expect(status).toHaveTextContent('A carregar…');
+      expect(status.textContent).toBe('A carregar…');
+      expect(placeholder?.className).toBe(slotClass);
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(status.textContent).toBe('A carregar…');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never sets A carregar when the account check settles before 300ms', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish: (response: Response) => void = () => {};
+      vi.mocked(global.fetch).mockReturnValue(
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      signInDemo();
+      renderSettings();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const status = screen.getByTestId('account-pending-status');
+      expect(status).toHaveTextContent('');
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+      await act(async () => {
+        finish(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(status).toHaveTextContent('');
+      expect(screen.queryByText('A carregar…')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -373,7 +428,9 @@ describe('Exportar os meus dados', () => {
 
       expect(screen.getByText('ana@empresa.pt')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
-      expect(document.getElementById('account-heading')?.closest('section')).toHaveAttribute('aria-busy', 'true');
+      expect(document.querySelector('[data-testid="pending-sign-out-slot"]')).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByTestId('account-pending-status')).toHaveTextContent('');
+      expect(document.getElementById('account-heading')?.closest('section')).not.toHaveAttribute('aria-busy');
 
       await act(async () => {
         vi.advanceTimersByTime(7999);
@@ -658,14 +715,16 @@ describe('Exportar os meus dados', () => {
       const notice = await screen.findByTestId('rate-limit-notice');
       const region = getRateLimitRegion();
       expect(region).toBe(regionBefore);
-      expect(region).toContainElement(notice);
-      expectRegionSays(region, 'Aguarde um momento. Pode tentar de novo dentro de 3 s.');
-      expect(notice).toHaveTextContent('Aguarde um momento. Pode tentar de novo dentro de 3 s.');
+      expect(region).not.toContainElement(notice);
+      await waitFor(() => expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.'));
+      expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
+      expect(notice.textContent).not.toContain('Demasiados pedidos');
+      expect(screen.queryByText(/Demasiados pedidos/)).not.toBeInTheDocument();
       expect(notice.textContent).not.toMatch(/Tente (novamente|outra vez)/i);
       expect(notice.outerHTML).not.toMatch(/red-|danger/);
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-      const button = screen.getByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+      const button = screen.getByRole('button', { name: 'Exportar os meus dados' });
       expect(button).toBe(exportButton);
       expectCountingDown(button, 3);
       const callsDuringWait = vi.mocked(global.fetch).mock.calls.length;
@@ -679,21 +738,21 @@ describe('Exportar os meus dados', () => {
       act(() => vi.advanceTimersByTime(1000));
       expectCountingDown(button, 1);
       expect(screen.getByTestId('rate-limit-notice')).toBe(notice);
-      expect(notice).toHaveTextContent('dentro de 3 s');
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'Pode tentar novamente daqui a 1 segundo.',
+      );
 
       act(() => vi.advanceTimersByTime(1000));
       const again = screen.getByRole('button', { name: 'Exportar os meus dados' });
       expectAvailable(again);
-      // The same button all along, so keyboard focus never left it.
       expect(again).toBe(button);
       expect(document.activeElement).toBe(button);
-      expect(screen.queryByTestId('rate-limit-notice')).not.toBeInTheDocument();
-      expect(getRateLimitRegion()).toBe(regionBefore);
+      expect(screen.getByTestId('rate-limit-notice')).toBe(notice);
       expectEmptyRegion(regionBefore);
-
       await act(async () => {
         fireEvent.click(again);
       });
+      expect(screen.queryByTestId('rate-limit-notice')).not.toBeInTheDocument();
       await waitFor(() => expect(clicked).toEqual(['Invoflow_meus_dados_20261119_101500.zip']));
     } finally {
       vi.useRealTimers();
@@ -705,6 +764,9 @@ describe('Exportar os meus dados', () => {
     const token = (name: string) => css.match(new RegExp(`--ff-${name}:\\s*(#[0-9a-f]{6});`))![1];
     expect(contrast(token('text'), token('surface'))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token('text'), token('bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('#ffffff', token('accent'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('#ffffff', token('danger'))).toBeGreaterThanOrEqual(4.5);
+    expect(css).toMatch(/\.btn\[aria-disabled="true"\]\s*\{\s*opacity:\s*1/);
   });
 
   it('shows the error toast when the network request throws', async () => {
@@ -851,6 +913,43 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
     expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível eliminar a conta. Tente novamente.');
     expect(screen.getByRole('alertdialog', { name: 'Eliminar a conta?' })).toBeInTheDocument();
     expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it('shows one retry sentence on a 429 and keeps Eliminar conta unavailable for the real seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+      const onDelete = vi.fn().mockRejectedValue({
+        status: 429,
+        message: 'Demasiados pedidos. Aguarde 2 minutos e tente novamente.',
+        retryAfter: 61,
+      });
+      render(<DeleteAccountSheet onClose={vi.fn()} onDelete={onDelete} onDeleted={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+      fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+      const confirm = screen.getByRole('button', { name: 'Eliminar conta' });
+      confirm.focus();
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+
+      expect(screen.getByRole('alert')).not.toHaveTextContent('Demasiados pedidos');
+      expect(screen.getByTestId('rate-limit-notice')).toHaveTextContent('Pode tentar novamente daqui a 2 minutos.');
+      expect(confirm).toHaveAttribute('aria-disabled', 'true');
+      expect(confirm).not.toBeDisabled();
+      expect(document.activeElement).toBe(confirm);
+      fireEvent.keyDown(confirm, { key: 'Enter' });
+      fireEvent.click(confirm);
+      expect(onDelete).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        vi.advanceTimersByTime(61000);
+      });
+      expect(confirm).not.toHaveAttribute('aria-disabled');
+      expect(document.activeElement).toBe(confirm);
+      expect(onDelete).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

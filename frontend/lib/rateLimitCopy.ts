@@ -1,40 +1,86 @@
-/** PT-PT copy for a 429 (Conversion Lead, COPY-TOKENS-v1 §4). Every line names the wait: never a bare "Tente novamente". */
+/**
+ * The one on-screen sentence for a 429.
+ * Minutes only while ceil(seconds / 60) <= 59 (up to 3540s). From 3541s the
+ * sentence is hours, rounded up (ceil), minimum 1, so it never says "60 minutos"
+ * and never claims a shorter wait than the real one.
+ * 61s is "2 minutos". 3541s and 3600s are "cerca de 1 hora".
+ * 3601s and 7200s are "cerca de 2 horas". 7201s is "cerca de 3 horas".
+ */
 
-export const RATE_LIMIT_SAVE_ADDON = 'As alterações não foram guardadas.';
-export const RATE_LIMIT_UPLOAD_ADDON = 'O ficheiro continua selecionado.';
+export type RateLimitLang = 'pt' | 'en';
 
+export type RateLimitUnit = 'seconds' | 'minutes' | 'hours';
+
+export function rateLimitUnit(seconds: number): RateLimitUnit {
+  const left = Math.max(1, Math.ceil(seconds));
+  if (left < 60) return 'seconds';
+  if (Math.ceil(left / 60) <= 59) return 'minutes';
+  return 'hours';
+}
+
+export function rateLimitPhrase(seconds: number, lang: RateLimitLang = 'pt'): string {
+  const left = Math.max(1, Math.ceil(seconds));
+  const unit = rateLimitUnit(left);
+  if (unit === 'seconds') {
+    if (lang === 'en') {
+      return left === 1
+        ? 'You can try again in 1 second.'
+        : `You can try again in ${left} seconds.`;
+    }
+    return left === 1
+      ? 'Pode tentar novamente daqui a 1 segundo.'
+      : `Pode tentar novamente daqui a ${left} segundos.`;
+  }
+  if (unit === 'minutes') {
+    const minutes = Math.ceil(left / 60);
+    if (lang === 'en') {
+      return minutes === 1
+        ? 'You can try again in 1 minute.'
+        : `You can try again in ${minutes} minutes.`;
+    }
+    return minutes === 1
+      ? 'Pode tentar novamente daqui a 1 minuto.'
+      : `Pode tentar novamente daqui a ${minutes} minutos.`;
+  }
+  const hours = Math.max(1, Math.ceil(left / 3600));
+  if (lang === 'en') {
+    return hours === 1
+      ? 'You can try again in about 1 hour.'
+      : `You can try again in about ${hours} hours.`;
+  }
+  return hours === 1
+    ? 'Pode tentar novamente daqui a cerca de 1 hora.'
+    : `Pode tentar novamente daqui a cerca de ${hours} horas.`;
+}
+
+/** Phrases that can appear during a wait, so the notice can reserve the tallest line. */
+export function rateLimitSizerPhrases(initialSeconds: number, lang: RateLimitLang = 'pt'): string[] {
+  const initial = Math.max(1, Math.ceil(initialSeconds));
+  const phrases = new Set<string>();
+  phrases.add(rateLimitPhrase(initial, lang));
+  if (initial >= 60) phrases.add(rateLimitPhrase(Math.min(initial, 3540), lang));
+  phrases.add(rateLimitPhrase(Math.min(initial, 59), lang));
+  return [...phrases];
+}
+
+/** Same sentence on every 429 surface. One sentence, never the backend detail. */
 export function rateLimitStatus(seconds: number): string {
-  return `Aguarde um momento. Pode tentar de novo dentro de ${seconds} s.`;
+  return rateLimitPhrase(seconds);
 }
 
 export function rateLimitSaveStatus(seconds: number): string {
-  return `${RATE_LIMIT_SAVE_ADDON} ${rateLimitStatus(seconds)}`;
+  return rateLimitPhrase(seconds);
 }
 
 export function rateLimitUploadStatus(seconds: number): string {
-  return `${RATE_LIMIT_UPLOAD_ADDON} ${rateLimitStatus(seconds)}`;
+  return rateLimitPhrase(seconds);
 }
 
-/** Visible start of a waiting button's text; also the start of its accessible name (WCAG 2.5.3). */
+/** Label of a dedicated retry button. Action buttons keep their own label during a wait. */
 export const RATE_LIMIT_BUTTON_TEXT = 'Tentar de novo';
-/** Screen-reader-only end of the name (sr-only). Replaces the ticking seconds for assistive tech. */
-export const RATE_LIMIT_BUTTON_WAIT_HINT = ' (aguarde um momento)';
 
-/**
- * Accessible name of a button during a 429 wait (Conversion Lead, COPY-TOKENS-v1 §4a). Fixed, with no
- * seconds: the button keeps focus while it waits, and a focused control whose name ticks is re-read
- * every second (UI Lead F-2). It comes from content, not aria-label, so it contains the visible label
- * (UI Lead R2-1, WCAG 2.5.3): RATE_LIMIT_BUTTON_TEXT + sr-only RATE_LIMIT_BUTTON_WAIT_HINT, with the
- * seconds aria-hidden. Rendered by components/RateLimitButtonText.tsx.
- */
-export const RATE_LIMIT_BUTTON_LABEL = `${RATE_LIMIT_BUTTON_TEXT}${RATE_LIMIT_BUTTON_WAIT_HINT}`;
+export const RATE_LIMIT_BUTTON_LABEL = RATE_LIMIT_BUTTON_TEXT;
 
-/** Visible-only (aria-hidden) countdown that follows RATE_LIMIT_BUTTON_TEXT. */
-export function rateLimitButtonTick(seconds: number): string {
-  return ` em ${seconds} s`;
-}
-
-/** What a sighted user reads on the waiting button. */
-export function rateLimitButton(seconds: number): string {
-  return `${RATE_LIMIT_BUTTON_TEXT}${rateLimitButtonTick(seconds)}`;
+export function rateLimitButton(): string {
+  return RATE_LIMIT_BUTTON_TEXT;
 }

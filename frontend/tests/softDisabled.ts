@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
+import { rateLimitPhrase } from '@/lib/rateLimitCopy';
 
 /**
  * Unavailable for a moment (request in flight, 429 wait) and focus survived the change (QA P-1, W-15).
@@ -26,21 +26,28 @@ function visibleLabel(el: HTMLElement): string {
   return (copy.textContent ?? '').trim();
 }
 
+/** The sentence a sighted user reads: the ticking line when it has left the live region, otherwise the notice. */
+export function visibleRateLimitLine(): string {
+  const countdown = document.querySelector<HTMLElement>('[data-testid="rate-limit-countdown"]');
+  const notice = document.querySelector<HTMLElement>('[data-testid="rate-limit-notice"]');
+  const node = countdown ?? notice;
+  return (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
 /**
- * Held during a 429 wait. The visible text counts down, but the accessible name is the fixed
- * COPY-TOKENS-v1 §4a token, so a focused screen reader does not re-read it every second (UI Lead F-2).
- * The name comes from content, never aria-label, and starts with the visible label (R2-1, WCAG 2.5.3).
+ * Held during a 429 wait. The button keeps its own label. The sentence above it
+ * carries the time and is aria-hidden, so the name does not tick.
  */
 export function expectCountingDown(button: HTMLElement, seconds: number) {
   expectHeld(button);
-  expect(button).toHaveAccessibleName('Tentar de novo (aguarde um momento)');
-  expect(button).toHaveAccessibleName(RATE_LIMIT_BUTTON_LABEL);
+  expect(button).not.toHaveAttribute('disabled');
   expect(button).not.toHaveAttribute('aria-label');
   expect(button).not.toHaveAttribute('aria-labelledby');
   expect(button.querySelector('[aria-label],[aria-labelledby]')).toBeNull();
-  expect(visibleText(button)).toBe(`Tentar de novo em ${seconds} s`);
-  expect(visibleLabel(button)).toBe('Tentar de novo');
-  expect(RATE_LIMIT_BUTTON_LABEL.startsWith(visibleLabel(button))).toBe(true);
+  expect(visibleText(button)).not.toMatch(/\d+\s*s\b/);
+  expect(visibleRateLimitLine()).toBe(rateLimitPhrase(seconds));
+  const countdown = document.querySelector('[data-testid="rate-limit-countdown"]');
+  expect(countdown).toHaveAttribute('aria-hidden', 'true');
 }
 
 /** Usable again: neither disabled nor aria-disabled. */
