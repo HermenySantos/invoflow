@@ -3,7 +3,8 @@
 import { FormEvent, Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './demand.css';
-import { parseRetryAfter } from '@/lib/rateLimit';
+import { parseRetryAfter, RATE_LIMIT_FALLBACK_SECONDS, useRetryCountdown } from '@/lib/rateLimit';
+import { RateLimitNotice } from '@/components/RateLimitNotice';
 import { LANG_KEY, LandingLang, landingCopy } from './copy';
 
 type Copy = (typeof landingCopy)['pt'];
@@ -167,6 +168,7 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
   const [consent, setConsent] = useState(false);
   const [extra, setExtra] = useState('');
   const [errors, setErrors] = useState<{ email?: string; consent?: string; form?: string }>({});
+  const { seconds: rateWaitSeconds, start: startRateWait, clear: clearRateWait } = useRetryCountdown();
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
   const [submitted, setSubmitted] = useState('');
@@ -176,7 +178,8 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
 
   useEffect(() => {
     setErrors({});
-  }, [lang]);
+    clearRateWait();
+  }, [lang, clearRateWait]);
 
   useEffect(() => {
     if (done) {
@@ -223,6 +226,13 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
         }),
       });
       if (!response.ok) {
+        if (response.status === 429 && lang === 'pt') {
+          const seconds = parseRetryAfter(response.headers.get('Retry-After')) ?? RATE_LIMIT_FALLBACK_SECONDS;
+          setErrors({});
+          startRateWait(seconds);
+          setSending(false);
+          return;
+        }
         setErrors({ form: failureMessage(response, t) });
         setSending(false);
         return;
@@ -320,8 +330,9 @@ function WaitlistForm({ lang, t }: { lang: LandingLang; t: Copy }) {
           <p className="error" id="err-consent" role="alert">{errors.consent}</p>
         </div>
         <p className="error" id="err-form" role="alert">{errors.form}</p>
+        <RateLimitNotice seconds={lang === 'pt' ? rateWaitSeconds : null} />
         <p className="sr-only" id="sending" aria-live="polite">{sending ? t.sending : ''}</p>
-        <button className="btn btn--primary btn--lg btn--block" id="submit-pilot" type="submit" disabled={sending}>
+        <button className="btn btn--primary btn--lg btn--block" id="submit-pilot" type="submit" disabled={sending || rateWaitSeconds !== null}>
           {t.cta}
         </button>
         <p className="formcard__fine">{t.formFine}</p>

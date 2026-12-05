@@ -145,12 +145,38 @@ describe('receipt page on a phone', () => {
     expect(pane.querySelector('header')).toHaveClass('lg:col-span-full');
     const image = screen.getByTestId('receipt-image-column');
     const form = screen.getByTestId('receipt-form-column');
-    expect(image).toHaveClass('hidden', 'lg:block', 'lg:col-start-1');
+    expect(image).not.toHaveClass('hidden');
+    expect(image).toHaveClass('lg:col-start-1');
     expect(form).toHaveClass('lg:col-start-2', 'lg:px-0');
     const frame = screen.getByTestId('receipt-image-frame');
     expect(frame).toHaveClass('aspect-[4/3]', 'lg:min-w-[320px]', 'lg:min-h-[180px]', 'lg:max-h-[calc(100dvh-8rem)]');
-    expect(form.querySelector('.lg\\:hidden')).toBeTruthy();
-    expect(screen.queryByTestId('receipt-action-bar')).not.toBeInTheDocument();
+    expect(form.querySelector('.lg\\:hidden')).toBeNull();
+    const skeleton = screen.getByTestId('receipt-detail-skeleton');
+    expect(skeleton.querySelectorAll('.h-10.w-10')).toHaveLength(4);
+    expect(skeleton.querySelector('[data-slot="category"]')).toHaveClass('h-12', 'rounded-xl');
+    expect(skeleton.querySelector('[data-slot="deductible"]')).toHaveClass('min-h-11', 'px-1');
+    expect(skeleton.querySelector('[data-slot="deductible-control"]')).toHaveClass('h-11', 'lg:h-9', 'w-40');
+    expect(skeleton.querySelector('[data-slot="edit"]')).toHaveClass('h-12');
+    expect(skeleton.querySelector('[data-slot="history"]')).toHaveClass('h-11', 'rounded-xl');
+    const bar = screen.getByTestId('receipt-action-bar');
+    expect(bar).toHaveClass('p-4', 'border-t', 'lg:col-start-2', 'lg:row-start-3');
+    expect(bar.querySelector('.text-sm')).toBeTruthy();
+    expect(bar.querySelectorAll('.h-5')).toHaveLength(4);
+  });
+
+  it('keeps the image frame classes when the skeleton is replaced', async () => {
+    vi.mocked(api.getDocument).mockReturnValue(new Promise(() => {}));
+    const pending = renderPage();
+    const frameClass = screen.getByTestId('receipt-image-frame').className;
+    const barClass = screen.getByTestId('receipt-action-bar').className;
+    pending.unmount();
+
+    vi.mocked(api.getDocument).mockResolvedValue(receipt({ status: 'ready' }));
+    renderPage();
+    const loaded = await screen.findByTestId('receipt-image-frame');
+    expect(loaded.className).toBe(frameClass);
+    expect(screen.getByTestId('receipt-action-bar').className).toBe(barClass);
+    expect(screen.getByTestId('receipt-image-column')).not.toHaveClass('hidden');
   });
 
   it('pads the scrollport so the sticky action bar cannot cover the focused control', () => {

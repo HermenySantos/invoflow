@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { api } from '@/lib/api';
 import { RATE_LIMIT_FALLBACK_SECONDS, parseRetryAfter, rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
-import { rateLimitButton, rateLimitSaveStatus, rateLimitStatus, rateLimitUploadStatus } from '@/lib/rateLimitCopy';
+import { rateLimitButton, rateLimitPhrase, rateLimitSaveStatus, rateLimitStatus, rateLimitUploadStatus } from '@/lib/rateLimitCopy';
 
 const BARE_RETRY = /Tente (novamente|outra vez)/i;
 const BACKEND_DETAIL = (s: number) => `Demasiados pedidos. Aguarde ${s} s e tente novamente.`;
@@ -81,14 +81,34 @@ describe('parseRetryAfter', () => {
 
 describe('429 copy', () => {
   it.each([
-    ['status', rateLimitStatus(42), 'Aguarde um momento. Pode tentar de novo dentro de 42 s.'],
-    ['save', rateLimitSaveStatus(42), 'As alterações não foram guardadas. Aguarde um momento. Pode tentar de novo dentro de 42 s.'],
-    ['upload', rateLimitUploadStatus(42), 'O ficheiro continua selecionado. Aguarde um momento. Pode tentar de novo dentro de 42 s.'],
-    ['button', rateLimitButton(42), 'Tentar de novo em 42 s'],
-  ])('%s line names the wait and never says a bare "Tente novamente"', (_name, text, expected) => {
+    [1, 'Pode tentar novamente daqui a 1 segundo.'],
+    [42, 'Pode tentar novamente daqui a 42 segundos.'],
+    [59, 'Pode tentar novamente daqui a 59 segundos.'],
+    [60, 'Pode tentar novamente daqui a 1 minuto.'],
+    [61, 'Pode tentar novamente daqui a 2 minutos.'],
+    [119, 'Pode tentar novamente daqui a 2 minutos.'],
+    [120, 'Pode tentar novamente daqui a 2 minutos.'],
+    [121, 'Pode tentar novamente daqui a 3 minutos.'],
+    [3540, 'Pode tentar novamente daqui a 59 minutos.'],
+    [3599, 'Pode tentar novamente daqui a 60 minutos.'],
+    [3600, 'Pode tentar novamente daqui a cerca de 1 hora.'],
+    [3601, 'Pode tentar novamente daqui a cerca de 1 hora.'],
+    [5400, 'Pode tentar novamente daqui a cerca de 2 horas.'],
+  ])('phrases %s seconds as one sentence', (seconds, expected) => {
+    const text = rateLimitPhrase(seconds);
     expect(text).toBe(expected);
-    expect(text).toContain('42 s');
+    expect(rateLimitStatus(seconds)).toBe(text);
+    expect(rateLimitSaveStatus(seconds)).toBe(text);
+    expect(rateLimitUploadStatus(seconds)).toBe(text);
+    expect(text).not.toMatch(/\b\d+\s*s\b|\(s\)/);
     expect(text).not.toMatch(BARE_RETRY);
+    expect(text).not.toContain('Demasiados pedidos');
+    expect(text.split('.').filter((part) => part.trim())).toHaveLength(1);
+  });
+
+  it('keeps the button label plain, with the time on the sentence instead', () => {
+    expect(rateLimitButton()).toBe('Tentar de novo');
+    expect(rateLimitButton()).not.toMatch(/\d|s\b|\(s\)/);
   });
 });
 
@@ -97,28 +117,28 @@ describe('useRetryCountdown', () => {
     vi.useRealTimers();
   });
 
-  it('ticks once a second, keeps the message fixed, and clears at 0', () => {
+  it('ticks the lock once a second from the real Retry-After and clears at 0', () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useRetryCountdown());
-    act(() => result.current.start(3, rateLimitStatus(3)));
-    expect(result.current.seconds).toBe(3);
+    act(() => result.current.start(61));
+    expect(result.current.seconds).toBe(61);
+    expect(rateLimitPhrase(result.current.seconds!)).toBe('Pode tentar novamente daqui a 2 minutos.');
     act(() => vi.advanceTimersByTime(1000));
-    expect(result.current.seconds).toBe(2);
-    expect(result.current.message).toBe(rateLimitStatus(3));
+    expect(result.current.seconds).toBe(60);
+    expect(rateLimitPhrase(result.current.seconds!)).toBe('Pode tentar novamente daqui a 1 minuto.');
     act(() => vi.advanceTimersByTime(1000));
-    expect(result.current.seconds).toBe(1);
-    act(() => vi.advanceTimersByTime(1000));
+    expect(result.current.seconds).toBe(59);
+    expect(rateLimitPhrase(result.current.seconds!)).toBe('Pode tentar novamente daqui a 59 segundos.');
+    act(() => vi.advanceTimersByTime(59000));
     expect(result.current.seconds).toBeNull();
-    expect(result.current.message).toBeNull();
   });
 
   it('clear() ends the wait early and stops the ticking', () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useRetryCountdown());
-    act(() => result.current.start(5, rateLimitStatus(5)));
+    act(() => result.current.start(5));
     act(() => result.current.clear());
     expect(result.current.seconds).toBeNull();
-    expect(result.current.message).toBeNull();
     act(() => vi.advanceTimersByTime(3000));
     expect(result.current.seconds).toBeNull();
   });

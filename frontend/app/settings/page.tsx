@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Download, Loader2, X } from 'lucide-react';
+import { Download, Loader2, X } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { SignOutConfirm } from '@/components/settings/SignOutConfirm';
@@ -11,7 +11,6 @@ import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeleted
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
-import { rateLimitStatus } from '@/lib/rateLimitCopy';
 import { RateLimitButtonText } from '@/components/RateLimitButtonText';
 
 const EXPORT_FAILED = 'Não foi possível exportar os seus dados. Tente novamente.';
@@ -21,14 +20,11 @@ const ACCOUNT_STATUS_TIMEOUT_MS = 8000;
 /** A fast check must not flash the spinner. It stays invisible until this delay. */
 const PENDING_SPINNER_DELAY_MS = 300;
 
-function PendingSignOutSlot() {
-  const [spinnerVisible, setSpinnerVisible] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSpinnerVisible(true), PENDING_SPINNER_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
+function PendingSignOutSlot({ spinnerVisible }: { spinnerVisible: boolean }) {
   return (
     <div
+      data-testid="pending-sign-out-slot"
+      aria-busy="true"
       aria-hidden="true"
       className="mt-4 flex h-11 w-full items-center justify-center rounded-md border border-[var(--ff-border)]"
     >
@@ -88,6 +84,22 @@ function SettingsContent() {
   const exportWait = useRetryCountdown();
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
+  const accountPending = accountStatus === 'pending';
+  const [pendingCue, setPendingCue] = useState(false);
+  const pendingCueOnce = useRef(false);
+
+  useEffect(() => {
+    if (!accountPending) {
+      setPendingCue(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (pendingCueOnce.current) return;
+      pendingCueOnce.current = true;
+      setPendingCue(true);
+    }, PENDING_SPINNER_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [accountPending]);
 
   useEffect(() => {
     let settled = false;
@@ -123,7 +135,7 @@ function SettingsContent() {
     } catch (err) {
       const wait = rateLimitWait(err);
       if (wait !== null) {
-        exportWait.start(wait, rateLimitStatus(wait));
+        exportWait.start(wait);
       } else {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
         if (gone) {
@@ -141,12 +153,12 @@ function SettingsContent() {
 
   return (
     <div className="space-y-8 px-4 pt-6 md:px-0">
-      <section aria-labelledby="account-heading" aria-busy={accountStatus === 'pending' || undefined}>
+      <section aria-labelledby="account-heading">
         <h2 id="account-heading" className="sr-only">
           Conta
         </h2>
-        <p role="status" className="sr-only">
-          {accountStatus === 'pending' ? 'A carregar…' : ''}
+        <p role="status" data-testid="account-pending-status" className="sr-only">
+          {pendingCue ? 'A carregar…' : ''}
         </p>
         <dl className="card divide-y divide-[var(--ff-border)]">
           {name && (
@@ -162,7 +174,7 @@ function SettingsContent() {
         </dl>
 
         {accountStatus === 'pending' ? (
-          <PendingSignOutSlot />
+          <PendingSignOutSlot spinnerVisible={pendingCue} />
         ) : !accountDeleted ? (
           <button
             type="button"
@@ -198,10 +210,7 @@ function SettingsContent() {
               className="w-full btn-secondary btn-md min-h-11 gap-2"
             >
               {exportWait.seconds !== null ? (
-                <>
-                  <Clock className="w-4 h-4" aria-hidden="true" />
-                  <RateLimitButtonText seconds={exportWait.seconds} />
-                </>
+                <RateLimitButtonText />
               ) : (
                 <>
                   {exporting ? (
@@ -216,7 +225,7 @@ function SettingsContent() {
             <p id="export-description" className="mt-2 text-sm text-[var(--ff-text-muted)]">
               Um ficheiro ZIP com os seus recibos, os dados de cada documento e o IVA das vendas que introduziu.
             </p>
-            <RateLimitNotice message={exportWait.message} className="mt-3" />
+            <RateLimitNotice seconds={exportWait.seconds} className="mt-3" />
             <p role="status" className="sr-only">
               {exporting ? 'A preparar o ficheiro…' : ''}
             </p>

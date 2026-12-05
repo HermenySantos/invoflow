@@ -45,28 +45,28 @@ export function rateLimitWait(err: unknown): number | null {
 }
 
 /**
- * A wait that ticks down once a second. `message` is fixed when the wait starts, so a role="status"
- * node showing it is announced once; only `seconds` (shown on the button, outside any live region) ticks.
- * Both clear at 0.
+ * The lock ticks down once a second from the real Retry-After and clears at 0.
+ * The on-screen sentence is derived from `seconds` (see rateLimitPhrase). A seconds
+ * countdown must not be written into a live region on every tick.
  */
 export function useRetryCountdown() {
-  const [wait, setWait] = useState<{ seconds: number; message: string } | null>(null);
+  const [seconds, setSeconds] = useState<number | null>(null);
 
-  const active = wait !== null;
+  const active = seconds !== null;
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => {
-      setWait((current) => (current && current.seconds > 1 ? { ...current, seconds: current.seconds - 1 } : null));
+      setSeconds((current) => (current !== null && current > 1 ? current - 1 : null));
     }, 1000);
     return () => clearInterval(timer);
   }, [active]);
 
-  const start = useCallback((seconds: number, message: string) => {
-    setWait({ seconds, message });
+  const start = useCallback((next: number) => {
+    setSeconds(Math.max(1, Math.ceil(next)));
   }, []);
 
   /** Ends the wait early (the text it showed no longer applies, e.g. the file was cancelled). */
-  const clear = useCallback(() => setWait(null), []);
+  const clear = useCallback(() => setSeconds(null), []);
 
-  return { seconds: wait?.seconds ?? null, message: wait?.message ?? null, start, clear };
+  return { seconds, start, clear };
 }

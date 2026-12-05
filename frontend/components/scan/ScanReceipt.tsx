@@ -6,10 +6,9 @@ import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeleted
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
-import { rateLimitUploadStatus } from '@/lib/rateLimitCopy';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
 import { RateLimitButtonText } from '@/components/RateLimitButtonText';
-import { Camera, Check, Clock, ImagePlus, Loader2, Upload, X } from 'lucide-react';
+import { Camera, Check, ImagePlus, Loader2, Upload, X } from 'lucide-react';
 import { clsx } from 'clsx';
 
 type UploadState = 'idle' | 'preview' | 'uploading' | 'success' | 'error';
@@ -91,7 +90,7 @@ export function ScanReceipt() {
       console.error('Upload failed:', err);
       const wait = rateLimitWait(err);
       if (wait !== null) {
-        uploadWait.start(wait, rateLimitUploadStatus(wait));
+        uploadWait.start(wait);
         setState('preview');
         return;
       }
@@ -210,7 +209,7 @@ export function ScanReceipt() {
           </>
         )}
 
-        <RateLimitNotice message={uploadWait.message} />
+        <RateLimitNotice seconds={uploadWait.seconds} />
 
         {state !== 'idle' && (
           <>
@@ -257,10 +256,7 @@ export function ScanReceipt() {
                       A carregar…
                     </>
                   ) : uploadWait.seconds !== null ? (
-                    <>
-                      <Clock className="w-5 h-5" aria-hidden="true" />
-                      <RateLimitButtonText seconds={uploadWait.seconds} />
-                    </>
+                    <RateLimitButtonText />
                   ) : (
                     <>
                       <Check className="w-5 h-5" />

@@ -1,6 +1,6 @@
 import { EFATURA_COPY_REFUSED } from './efaturaLink';
 import { rateLimitWait } from './rateLimit';
-import { rateLimitSaveStatus } from './rateLimitCopy';
+import { rateLimitPhrase } from './rateLimitCopy';
 import { SERIES_MISMATCH_DETAIL } from './reviewEdit';
 
 export const SAVE_OFFLINE_ERROR =
@@ -91,7 +91,7 @@ function browserOffline(): boolean {
 export function saveErrorMessage(err: unknown, offline: boolean = browserOffline()): string {
   if (isApiFailure(err)) {
     const wait = rateLimitWait(err);
-    if (wait !== null) return rateLimitSaveStatus(wait);
+    if (wait !== null) return rateLimitPhrase(wait);
     const message = err.message.trim();
     if (isKnownPtPtDetail(err.status, message)) return message;
     if (STATUS_FALLBACKS[err.status]) return STATUS_FALLBACKS[err.status];

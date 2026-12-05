@@ -196,10 +196,10 @@ describe('receipt page save error copy from the API', () => {
       const region = getRateLimitRegion();
       expect(region).toBe(regionBefore);
       expect(region).toContainElement(notice);
-      expectRegionSays(region, 'As alterações não foram guardadas.');
-      expect(notice).toHaveTextContent(
-        'As alterações não foram guardadas. Aguarde um momento. Pode tentar de novo dentro de 3 s.',
-      );
+      expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.');
+      expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
+      expect(notice.textContent).not.toContain('Demasiados pedidos');
+      expect(notice.textContent).not.toContain('As alterações não foram guardadas');
       expect(notice.textContent).not.toMatch(/Tente (novamente|outra vez)/i);
       expect(screen.queryByText(SAVE_GENERIC_ERROR)).not.toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();

@@ -21,8 +21,8 @@ describe('account deleted notice', () => {
     search.value = '';
     sessionStorage.clear();
     render(<Home />);
-    const status = screen.getByRole('status');
-    expect(status).toBeInTheDocument();
+    const status = screen.getAllByRole('status').find((node) => node.getAttribute('data-testid') !== 'rate-limit-region');
+    expect(status).toBeTruthy();
     expect(status).toHaveTextContent('');
   });
 

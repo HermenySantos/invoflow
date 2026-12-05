@@ -9,7 +9,6 @@ import { api, Summary, CategoryBreakdown } from "@/lib/api";
 import { isDemoMode } from "@/lib/demoUser";
 import { rateLimitWait, useRetryCountdown } from "@/lib/rateLimit";
 import { softDisabled } from "@/lib/softDisabled";
-import { rateLimitStatus } from "@/lib/rateLimitCopy";
 import { RateLimitNotice } from "@/components/RateLimitNotice";
 import { paymentDeadline } from "@/lib/deadlines";
 import { getExpenseCategoryInfo, getIrsSectorInfo } from "@/lib/categories";
@@ -298,7 +297,7 @@ export default function SummaryPage() {
       console.error("Export failed:", err);
       const wait = rateLimitWait(err);
       if (wait !== null) {
-        exportWait.start(wait, rateLimitStatus(wait));
+        exportWait.start(wait);
         return;
       }
       setExportError("Exportação falhou. Tente novamente.");
@@ -681,7 +680,7 @@ export default function SummaryPage() {
                 <span className="text-sm text-red-800">{exportError}</span>
               </div>
             )}
-            <RateLimitNotice message={exportWait.message} />
+            <RateLimitNotice seconds={exportWait.seconds} />
 
             {/* ─── 9. Export Button ─── */}
             <div className="space-y-1.5">
@@ -692,10 +691,7 @@ export default function SummaryPage() {
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >
                 {exportWait.seconds !== null ? (
-                  <>
-                    <Clock className="w-5 h-5" aria-hidden="true" />
-                    <RateLimitButtonText seconds={exportWait.seconds} />
-                  </>
+                  <RateLimitButtonText />
                 ) : (
                   <>
                     <Download className="w-5 h-5" />

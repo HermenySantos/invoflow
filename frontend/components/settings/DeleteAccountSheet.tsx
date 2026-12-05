@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ModalLayer } from '@/components/layout/ModalLayer';
+import { RateLimitNotice } from '@/components/RateLimitNotice';
+import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 
 export const DELETE_CONFIRM_WORD = 'ELIMINAR';
 
@@ -40,6 +42,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
+  const retry = useRetryCountdown();
 
   const close = () => {
     if (!busy) onClose();
@@ -50,7 +53,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
   }, [step, busy, error]);
 
   const confirm = async () => {
-    if (!onDelete || !isDeleteConfirmed(typed) || busyRef.current) return;
+    if (!onDelete || !isDeleteConfirmed(typed) || busyRef.current || retry.seconds !== null) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -58,7 +61,14 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
       await onDelete();
       onDeleted();
     } catch (err) {
-      setError(deleteFailureText(err));
+      const wait = rateLimitWait(err);
+      if (wait !== null) {
+        setError(null);
+        retry.start(wait);
+      } else {
+        retry.clear();
+        setError(deleteFailureText(err));
+      }
       busyRef.current = false;
       setBusy(false);
     }
@@ -140,13 +150,14 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
             >
               {error ?? ''}
             </p>
+            <RateLimitNotice seconds={retry.seconds} className="mt-2" />
             <div className="mt-6 flex flex-col gap-3">
               <button type="button" onClick={close} disabled={busy} className="w-full whitespace-nowrap btn-secondary btn-md min-h-11">
                 Cancelar
               </button>
               <button
                 type="submit"
-                disabled={!isDeleteConfirmed(typed) || busy}
+                disabled={!isDeleteConfirmed(typed) || busy || retry.seconds !== null}
                 aria-busy={busy || undefined}
                 className="w-full whitespace-nowrap btn-danger btn-md min-h-11 gap-2"
               >

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LandingPage } from '@/components/landing/LandingPage';
 import { PrivacyPage } from '@/app/privacy/PrivacyPage';
@@ -86,7 +86,9 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Muitos pedidos. A espera pode ir até uma hora.')).toBeInTheDocument();
+    expect(await screen.findByText('Pode tentar novamente daqui a cerca de 1 hora.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Avisem-me' })).toBeDisabled();
+    expect(screen.queryByText(/Demasiados pedidos/)).not.toBeInTheDocument();
   });
 
   it('uses a shorter Retry-After when the header is under an hour', async () => {
@@ -97,7 +99,8 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Muitos pedidos. Tente outra vez dentro de 90 s.')).toBeInTheDocument();
+    expect(await screen.findByText('Pode tentar novamente daqui a 2 minutos.')).toBeInTheDocument();
+    expect(screen.queryByText(/90 s/)).not.toBeInTheDocument();
   });
 
   it('shows minutes when the wait is at least two minutes', async () => {
@@ -108,9 +111,38 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Muitos pedidos. Tente outra vez dentro de 53 minutos.')).toBeInTheDocument();
+    expect(await screen.findByText('Pode tentar novamente daqui a 53 minutos.')).toBeInTheDocument();
     expect(screen.queryByText(/3123/)).not.toBeInTheDocument();
     expect(screen.queryByText(/uma hora/)).not.toBeInTheDocument();
+  });
+
+  it('counts a wait under a minute down outside the live region', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'Retry-After': '3' }),
+      } as Response);
+      render(<LandingPage />);
+      fillAndSubmit();
+      const phrase = 'Pode tentar novamente daqui a 3 segundos.';
+      expect(await screen.findByText(phrase)).toBeInTheDocument();
+      const region = document.querySelector('[data-testid="rate-limit-region"]') as HTMLElement;
+      expect(region).toHaveTextContent(phrase);
+      expect(screen.getByRole('button', { name: 'Avisem-me' })).toBeDisabled();
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(region).toHaveTextContent(phrase);
+      const countdown = document.querySelector('[data-testid="rate-limit-countdown"]');
+      expect(countdown).toHaveTextContent('Pode tentar novamente daqui a 2 segundos.');
+      const line = `${region.textContent ?? ''} ${countdown?.textContent ?? ''}`;
+      expect(line).not.toMatch(/\d+\s*s\b|\(s\)/);
+      expect(line).not.toContain('Demasiados pedidos');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows two minutes at 120 seconds and seconds below that', async () => {
@@ -121,7 +153,7 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Muitos pedidos. Tente outra vez dentro de 2 minutos.')).toBeInTheDocument();
+    expect(await screen.findByText('Pode tentar novamente daqui a 2 minutos.')).toBeInTheDocument();
   });
 
   it('shows the hour sentence when the wait is a full hour or more', async () => {
@@ -132,7 +164,7 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Muitos pedidos. A espera pode ir até uma hora.')).toBeInTheDocument();
+    expect(await screen.findByText('Pode tentar novamente daqui a cerca de 1 hora.')).toBeInTheDocument();
     expect(screen.queryByText(/4000/)).not.toBeInTheDocument();
   });
 

@@ -93,8 +93,9 @@ describe('summary export when rate limited (429)', () => {
     const region = getRateLimitRegion();
     expect(region).toBe(regionBefore);
     expect(region).toContainElement(notice);
-    expectRegionSays(region, `Aguarde um momento. Pode tentar de novo dentro de ${RETRY_AFTER} s.`);
-    expect(notice).toHaveTextContent(`Aguarde um momento. Pode tentar de novo dentro de ${RETRY_AFTER} s.`);
+    expectRegionSays(region, `Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
+    expect(notice).toHaveTextContent(`Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
+    expect(notice.textContent).not.toContain('Demasiados pedidos');
     expect(notice.textContent).not.toMatch(/Tente (novamente|outra vez)/i);
     expect(notice.outerHTML).not.toMatch(/red-|danger/);
     expect(screen.queryByText('Exportação falhou. Tente novamente.')).not.toBeInTheDocument();
@@ -113,7 +114,10 @@ describe('summary export when rate limited (429)', () => {
     expectCountingDown(button, RETRY_AFTER - 2);
     // The status node is inserted once and its text does not tick, so it is announced once.
     expect(screen.getByTestId('rate-limit-notice')).toBe(notice);
-    expect(notice).toHaveTextContent(`dentro de ${RETRY_AFTER} s`);
+    expect(notice).toHaveTextContent(`Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
+    expect(screen.getByTestId('rate-limit-countdown')).toHaveTextContent(
+      `Pode tentar novamente daqui a ${RETRY_AFTER - 2} segundos.`,
+    );
 
     act(() => vi.advanceTimersByTime((RETRY_AFTER - 2) * 1000));
     const again = screen.getByRole('button', { name: 'Enviar ao Contabilista' });

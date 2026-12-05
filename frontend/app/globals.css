@@ -617,3 +617,10 @@ main#main-content:has([data-testid="receipt-form-column"]:focus-within) {
     left: calc(-1 * (510px + 1.5rem));
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .animate-pulse {
+    animation: none;
+  }
+}

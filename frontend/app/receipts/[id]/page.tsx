@@ -99,6 +99,52 @@ function relativeTime(dateStr: string): string {
   return `há ${diffMonths} ${diffMonths > 1 ? 'meses' : 'mês'}`;
 }
 
+/** Same boxes as the confirmation layout, so the swap does not move the column. */
+function ReceiptDetailSkeleton() {
+  return (
+    <div data-testid="receipt-detail-skeleton" className="space-y-4" aria-hidden="true">
+      <div className="card divide-y divide-gray-100">
+        {[0, 1, 2, 3].map((row) => (
+          <div key={row} className="flex items-center gap-3 p-4">
+            <div className="h-10 w-10 flex-shrink-0 rounded-full bg-gray-200" />
+            <div className="min-w-0 flex-1">
+              <div className="h-5 w-16 max-w-full rounded bg-gray-200" />
+              <div className={`max-w-full rounded bg-gray-200 ${row === 3 ? 'h-7 w-28' : 'h-6 w-40'}`} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="h-12 w-full rounded-xl bg-gray-100" data-slot="category" />
+      <div className="flex min-h-11 items-center justify-between gap-3 px-1" data-slot="deductible">
+        <div className="h-5 w-24 rounded bg-gray-200" />
+        <div className="h-11 w-40 max-w-full rounded-md border border-[var(--ff-border)] lg:h-9" data-slot="deductible-control" />
+      </div>
+      <div className="h-12 w-full" data-slot="edit" />
+      <div className="h-11 w-full rounded-xl bg-gray-50" data-slot="history" />
+    </div>
+  );
+}
+
+const ACTION_BAR_CLASS =
+  'sticky bottom-0 z-40 max-h-[calc(100dvh-var(--ff-nav-h)-10rem)] overflow-y-auto border-t border-gray-200 bg-white p-4 md:px-8 lg:col-start-2 lg:row-start-3 lg:max-h-none lg:overflow-visible lg:px-0';
+
+function ReceiptActionBarSkeleton() {
+  return (
+    <div data-testid="receipt-action-bar" aria-hidden="true" className={ACTION_BAR_CLASS}>
+      <div className="flex justify-between text-sm">
+        <div className="flex gap-1.5">
+          <div className="h-5 w-10 rounded bg-gray-200" />
+          <div className="h-5 w-16 rounded bg-gray-200" />
+        </div>
+        <div className="flex gap-1.5">
+          <div className="h-5 w-8 rounded bg-gray-200" />
+          <div className="h-5 w-16 rounded bg-gray-200" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function ReceiptDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -125,7 +171,7 @@ export default function ReceiptDetailPage() {
     const wait = rateLimitWait(err);
     if (wait !== null) {
       setError(null);
-      saveWait.start(wait, saveErrorMessage(err));
+      saveWait.start(wait);
       return;
     }
     setError(saveErrorMessage(err));
@@ -606,6 +652,13 @@ export default function ReceiptDetailPage() {
   ]
     .filter(Boolean)
     .join(' ') || undefined;
+  /* mb-3 under Total whenever a block follows it: the confirm button, a type
+     select on a ready+unclassified receipt, or a series-mismatch notice. */
+  const totalHasGap =
+    !!document &&
+    (document.status !== 'ready' ||
+      confirmSeriesMismatch ||
+      !isConcreteDocumentType(document.document_type));
   const detailColumns = !!document && !isLoading;
   /* The skeleton uses the same tracks, so the form does not jump when the receipt arrives. */
   const desktopColumns = isLoading || detailColumns;
@@ -689,7 +742,7 @@ export default function ReceiptDetailPage() {
       {isLoading || (detailColumns && document) ? (
         <div
           data-testid="receipt-image-column"
-          className={`px-4 pt-4 md:px-8 lg:sticky lg:top-14 lg:z-[45] lg:col-start-1 lg:row-start-2 lg:row-span-2 lg:self-start lg:pl-8 lg:pr-0 lg:pt-6${isLoading ? ' hidden lg:block' : ''}`}
+          className="px-4 pt-4 md:px-8 lg:sticky lg:top-14 lg:z-[45] lg:col-start-1 lg:row-start-2 lg:row-span-2 lg:self-start lg:pl-8 lg:pr-0 lg:pt-6"
         >
           <div className="card overflow-hidden lg:min-w-[320px]">
             <div
@@ -717,14 +770,7 @@ export default function ReceiptDetailPage() {
       {/* Content */}
       <div data-testid={desktopColumns ? 'receipt-form-column' : undefined} className={`w-full flex-1 p-4 space-y-4 md:px-8${desktopColumns ? ' lg:col-start-2 lg:row-start-2 lg:px-0 lg:pt-6' : ''}`}>
         {isLoading ? (
-          <div className="space-y-4">
-            <div className="card aspect-[4/3] animate-pulse bg-gray-200 lg:hidden" />
-            <div className="card p-4 space-y-3 animate-pulse">
-              <div className="h-6 bg-gray-200 rounded w-2/3" />
-              <div className="h-4 bg-gray-200 rounded w-1/3" />
-              <div className="h-8 bg-gray-200 rounded w-1/2" />
-            </div>
-          </div>
+          <ReceiptDetailSkeleton />
         ) : error && !document ? (
           <div className="card p-6 text-center" role="alert">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
@@ -1276,11 +1322,13 @@ export default function ReceiptDetailPage() {
       </div>
 
       {/* Bottom action bar: sticks to the bottom of the scroll area, just above BottomNav; being in the flow, it never covers the content */}
-      {document && !isLoading && (
+      {isLoading ? (
+        <ReceiptActionBarSkeleton />
+      ) : document ? (
         <div
           ref={actionBarRef}
           data-testid="receipt-action-bar"
-          className="sticky bottom-0 z-40 max-h-[calc(100dvh-var(--ff-nav-h)-10rem)] overflow-y-auto border-t border-gray-200 bg-white p-4 md:px-8 lg:col-start-2 lg:row-start-3 lg:max-h-none lg:overflow-visible lg:px-0"
+          className={ACTION_BAR_CLASS}
         >
           <div className="w-full">
             {/* In the action bar, so a 409 or 503 is not hidden under it on a small screen */}
@@ -1295,11 +1343,11 @@ export default function ReceiptDetailPage() {
                 <span className="text-sm text-red-800">{error}</span>
               </div>
             )}
-            <RateLimitNotice message={saveWait.message} className="mb-3" />
+            <RateLimitNotice seconds={saveWait.seconds} className="mb-3" />
             {/* Keep the amounts in view next to the action that confirms them */}
             {!isEditing && (
               <dl className="flex justify-between text-sm" aria-label="Valores do recibo">
-                <div className={`flex gap-1.5${document.status === 'ready' ? '' : ' mb-3'}`}>
+                <div className={`flex gap-1.5${totalHasGap ? ' mb-3' : ''}`}>
                   <dt className="text-[var(--ff-text-muted)]">Total</dt>
                   <dd className="font-semibold text-gray-900">{formatCurrency(document.gross_amount)}</dd>
                 </div>
@@ -1342,10 +1390,7 @@ export default function ReceiptDetailPage() {
                     A guardar...
                   </>
                 ) : saveWait.seconds !== null ? (
-                  <>
-                    <Clock className="w-5 h-5" aria-hidden="true" />
-                    <RateLimitButtonText seconds={saveWait.seconds} />
-                  </>
+                  <RateLimitButtonText />
                 ) : (
                   <>
                     <CheckCircle className="w-5 h-5" />
@@ -1437,10 +1482,7 @@ export default function ReceiptDetailPage() {
                       A guardar...
                     </>
                   ) : saveWait.seconds !== null ? (
-                    <>
-                      <Clock className="w-5 h-5" aria-hidden="true" />
-                      <RateLimitButtonText seconds={saveWait.seconds} />
-                    </>
+                    <RateLimitButtonText />
                   ) : (
                     <>
                       <CheckCircle className="w-5 h-5" />
@@ -1453,7 +1495,7 @@ export default function ReceiptDetailPage() {
             )}
           </div>
         </div>
-      )}
+      ) : null}
       </div>
 
       {/* Category Picker Bottom Sheet */}

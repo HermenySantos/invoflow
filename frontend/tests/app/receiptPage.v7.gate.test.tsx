@@ -320,6 +320,27 @@ describe('receipt page gate 7', () => {
     expect(screen.getByRole('button', { name: 'Editar dados' })).toBeInTheDocument();
   });
 
+  it('keeps mb-3 under Total when a ready receipt shows the series mismatch', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(
+      receipt({ status: 'ready', document_type: 'FT', invoice_number: 'NC A/5' }),
+    );
+    renderPage();
+    expect(await screen.findByText(SERIES_MISMATCH_DETAIL)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument();
+    const total = screen.getAllByText('Total').find((el) => el.tagName === 'DT');
+    expect(total?.parentElement).toHaveClass('mb-3');
+  });
+
+  it('keeps mb-3 under Total when a ready receipt still shows the type select', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(
+      receipt({ status: 'ready', document_type: 'unclassified', invoice_number: null }),
+    );
+    renderPage();
+    expect(await screen.findByLabelText('Tipo de documento')).toBeInTheDocument();
+    const total = screen.getAllByText('Total').find((el) => el.tagName === 'DT');
+    expect(total?.parentElement).toHaveClass('mb-3');
+  });
+
   it('does not offer Está correto when the receipt is already confirmed', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(
       receipt({ document_type: 'FT', invoice_number: 'FT A/1', status: 'ready' }),
