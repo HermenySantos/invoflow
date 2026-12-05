@@ -1,5 +1,8 @@
 """Check how .github/workflows/deploy.yml wires deploy/apply-caddy.sh into the rollout.
 
+Running this file also runs the RESEND_API_KEY upsert (add, replace, empty no-op,
+values containing /, +, and =). deploy_wiring_mutations.py calls check() only.
+
 Run: python deploy/tests/deploy_wiring.py [path/to/deploy.yml]   (needs PyYAML)
 
 Steps are found by what they do, not by name:
@@ -40,6 +43,23 @@ def strip_comment(line: str) -> str:
             return line[:i].rstrip()
         prev = ch
     return line.rstrip()
+
+
+def heredoc_delimiter(code: str) -> str | None:
+    """The delimiter of a heredoc opened on this line, if any (the last one)."""
+    delim = None
+    for w in words(code):
+        if w.startswith("<<-"):
+            token = w[3:]
+        elif w.startswith("<<"):
+            token = w[2:]
+        else:
+            continue
+        if len(token) >= 2 and token[0] == token[-1] and token[0] in "'\"":
+            token = token[1:-1]
+        if token:
+            delim = token
+    return delim
 
 
 def words(line: str) -> list[str]:
@@ -93,7 +113,12 @@ class Script:
     def __init__(self, text: str):
         self.lines = []  # (index, code, top_level, errexit_before, exits_before)
         depth, errexit, exited = 0, False, False
+        heredoc = None
         for idx, raw in enumerate(text.splitlines()):
+            if heredoc is not None:
+                if raw.strip() == heredoc:
+                    heredoc = None
+                continue
             code = strip_comment(raw).strip()
             if not code:
                 continue
@@ -109,6 +134,9 @@ class Script:
             if depth == 0 and "exit" in cmds:
                 exited = True
             depth = max(0, depth + opens - closes)
+            opened = heredoc_delimiter(code)
+            if opened:
+                heredoc = opened
 
     @staticmethod
     def _errexit_after(cmds, ws, state):
@@ -216,12 +244,195 @@ def check(workflow_text: str) -> list[tuple[str, bool, str]]:
             add(f"errexit (set -e) is on when {label} runs", errexit,
                 "set -e is missing, comes later, or set +e turned it off")
             add(f"nothing exits the script before {label}", not exited, "an exit before it makes it unreachable")
+
+    raw = str((rollout.get("with") or {}).get("script", ""))
+    with_ = rollout.get("with") or {}
+    step_env = rollout.get("env") or {}
+    envs = [p.strip() for p in str(with_.get("envs", "")).split(",") if p.strip()]
+    add("rollout passes RESEND_API_KEY via envs", "RESEND_API_KEY" in envs, f"envs: {envs}")
+    add(
+        "rollout env maps RESEND_API_KEY from the repository secret",
+        str(step_env.get("RESEND_API_KEY", "")).strip() == "${{ secrets.RESEND_API_KEY }}",
+        f"env RESEND_API_KEY: {step_env.get('RESEND_API_KEY')!r}",
+    )
+    add(
+        "rollout script does not embed the Resend secret",
+        "secrets.RESEND_API_KEY" not in raw,
+        "the secret is expanded into the script, which the action prints",
+    )
+    echoed = re.search(r"\b(?:echo|printf)\b[^\n]*RESEND_API_KEY", raw)
+    add("rollout does not echo RESEND_API_KEY", not echoed, echoed.group(0) if echoed else "")
+    add(
+        "rollout debug is off so envs are not printed",
+        not truthy(with_.get("debug")),
+        f"debug: {with_.get('debug')!r}",
+    )
+    upserts = script.find(re.compile(r"<<'AWK'"), top_only=False)
+    add(
+        "RESEND_API_KEY upsert runs before compose up -d",
+        bool(upserts and ups and upserts[0][0] < ups[0][0]),
+        "awk upsert missing or after up -d",
+    )
+    add(
+        "compose up does not force-recreate",
+        "--force-recreate" not in raw,
+        "env_file is in the service hash; up -d already recreates api when it changes",
+    )
+    sed_resend = re.search(r"\bsed\b[^\n]*RESEND_API_KEY|RESEND_API_KEY[^\n]*\bsed\b", raw)
+    add("RESEND_API_KEY is not written with sed", not sed_resend, sed_resend.group(0) if sed_resend else "")
+    return results
+
+
+RESEND_START = "# resend-upsert: start\n"
+RESEND_END = "# resend-upsert: end\n"
+
+
+def rollout_script(workflow_text: str) -> str:
+    wf = yaml.safe_load(workflow_text)
+    for job in (wf.get("jobs") or {}).values():
+        for step in job.get("steps") or []:
+            if str(step.get("uses", "")).startswith("appleboy/ssh-action"):
+                script = str((step.get("with") or {}).get("script", ""))
+                if "up -d" in script:
+                    return script
+    raise LookupError("rollout script not found")
+
+
+def resend_upsert_block(script: str) -> str:
+    start = script.find(RESEND_START)
+    end = script.find(RESEND_END)
+    if start < 0 or end < 0 or end < start:
+        raise LookupError("resend upsert block not found")
+    return script[start + len(RESEND_START) : end]
+
+
+def run_resend_upsert(block: str, content: bytes | None, value: str | None, mode: int = 0o640):
+    """Run the rollout's upsert in a temp directory. value None means unset."""
+    import os
+    import stat
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = Path(tmp) / ".env"
+        before_mtime = None
+        if content is not None:
+            env_path.write_bytes(content)
+            os.chmod(env_path, mode)
+            before_mtime = env_path.stat().st_mtime_ns
+        env = os.environ.copy()
+        env.pop("RESEND_API_KEY", None)
+        if value is not None:
+            env["RESEND_API_KEY"] = value
+        proc = subprocess.run(
+            ["bash", "-c", "set -e\n" + block],
+            cwd=tmp,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        exists = env_path.exists()
+        return {
+            "code": proc.returncode,
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+            "exists": exists,
+            "content": env_path.read_bytes() if exists else None,
+            "mode": stat.S_IMODE(env_path.stat().st_mode) if exists else None,
+            "mtime": env_path.stat().st_mtime_ns if exists else None,
+            "before_mtime": before_mtime,
+            "names": sorted(p.name for p in Path(tmp).iterdir()),
+        }
+
+
+def _leak(result: dict, value: str | None) -> str:
+    if not value:
+        return ""
+    leaked = []
+    if value in result["stdout"]:
+        leaked.append("stdout")
+    if value in result["stderr"]:
+        leaked.append("stderr")
+    return f"value leaked to {', '.join(leaked)}" if leaked else ""
+
+
+def check_resend_upsert(workflow_text: str) -> list[tuple[str, bool, str]]:
+    """Run the rollout upsert: add, replace, empty no-op, and / + = in the value."""
+    results: list[tuple[str, bool, str]] = []
+
+    def add(name, ok, why=""):
+        results.append((name, bool(ok), "" if ok else why))
+
+    try:
+        block = resend_upsert_block(rollout_script(workflow_text))
+    except (yaml.YAMLError, LookupError) as exc:
+        add("resend upsert block is present", False, str(exc).splitlines()[0])
+        return results
+
+    original = b"DOMAIN=invoflow.example.pt\nIMAGE_TAG=abc\n"
+    added = run_resend_upsert(block, original, "re_added")
+    add(
+        "upsert adds RESEND_API_KEY",
+        added["code"] == 0
+        and added["content"] == original + b"RESEND_API_KEY=re_added\n"
+        and added["mode"] == 0o600
+        and added["names"] == [".env"]
+        and not _leak(added, "re_added"),
+        f"code={added['code']} mode={added['mode']} names={added['names']} "
+        f"content={added['content']!r} stderr={added['stderr']!r} {_leak(added, 're_added')}",
+    )
+
+    replaced_src = b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=old\nIMAGE_TAG=abc\n"
+    replaced = run_resend_upsert(block, replaced_src, "re_new")
+    add(
+        "upsert replaces RESEND_API_KEY",
+        replaced["code"] == 0
+        and replaced["content"] == b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=re_new\nIMAGE_TAG=abc\n"
+        and replaced["mode"] == 0o600
+        and not _leak(replaced, "re_new"),
+        f"code={replaced['code']} content={replaced['content']!r} {_leak(replaced, 're_new')}",
+    )
+
+    kept = b"DOMAIN=invoflow.example.pt\nRESEND_API_KEY=keep-me\n"
+    empty = run_resend_upsert(block, kept, "", mode=0o640)
+    missing = run_resend_upsert(block, None, "")
+    unset = run_resend_upsert(block, kept, None, mode=0o640)
+    add(
+        "empty RESEND_API_KEY leaves .env untouched",
+        empty["code"] == 0
+        and empty["content"] == kept
+        and empty["mode"] == 0o640
+        and empty["mtime"] == empty["before_mtime"]
+        and missing["code"] == 0
+        and not missing["exists"]
+        and unset["code"] == 0
+        and unset["content"] == kept
+        and unset["mode"] == 0o640
+        and unset["mtime"] == unset["before_mtime"],
+        f"empty content={empty['content']!r} mode={empty['mode']} mtime_changed={empty['mtime'] != empty['before_mtime']}; "
+        f"missing exists={missing['exists']} code={missing['code']}; "
+        f"unset content={unset['content']!r} mode={unset['mode']}",
+    )
+
+    special = "re_/+/=="
+    special_src = b"DOMAIN=invoflow.example.pt\n# RESEND_API_KEY=comment\nRESEND_API_KEY=old\nRESEND_API_KEY=stale\n"
+    special_run = run_resend_upsert(block, special_src, special)
+    expected = b"DOMAIN=invoflow.example.pt\n# RESEND_API_KEY=comment\nRESEND_API_KEY=" + special.encode() + b"\n"
+    add(
+        "upsert keeps / + = and drops a duplicate key",
+        special_run["code"] == 0
+        and special_run["content"] == expected
+        and special_run["mode"] == 0o600
+        and not _leak(special_run, special),
+        f"code={special_run['code']} content={special_run['content']!r} {_leak(special_run, special)}",
+    )
     return results
 
 
 def main(argv: list[str]) -> int:
     path = Path(argv[1]) if len(argv) > 1 else DEFAULT_WORKFLOW
-    results = check(path.read_text())
+    text = path.read_text()
+    results = check(text) + check_resend_upsert(text)
     for name, ok, why in results:
         print(f"{'ok  ' if ok else 'FAIL'} {name}" + (f"  ({why})" if why else ""))
     failed = sum(1 for _, ok, _ in results if not ok)

@@ -120,11 +120,14 @@ jobs:
           IMAGE_TAG: ${{ needs.images.outputs.tag }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER
+          # envs exports the names on the remote host. Do not set debug: the action
+          # prints those exports only when debug is on. Do not echo RESEND_API_KEY.
+          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER,RESEND_API_KEY
           script: |
             set -e
             cd /opt/invoflow
@@ -132,6 +135,38 @@ jobs:
             sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$IMAGE_TAG/" .env
             # Stray spaces around DOMAIN would break the Caddy site names and redirect.
             sed -i -E 's/^DOMAIN=[[:space:]]*([^[:space:]]*)[[:space:]]*$/DOMAIN=\1/' .env
+            # Optional. Empty or unset leaves .env untouched, including any existing key.
+            # api's env_file is part of the compose config hash, so up -d recreates api
+            # when the line changes. Do not echo the value, and do not pass it to sed.
+            # resend-upsert: start
+            if [ -n "${RESEND_API_KEY-}" ]; then
+              umask 077
+              if [ ! -f .env ]; then
+                : > .env
+              fi
+              resend_tmp=$(mktemp)
+              trap 'rm -f "$resend_tmp"' EXIT
+              awk -f - .env > "$resend_tmp" <<'AWK'
+            BEGIN { value = ENVIRON["RESEND_API_KEY"] }
+            value == "" { print; next }
+            $0 ~ /^RESEND_API_KEY=/ {
+              if (!seen) {
+                print "RESEND_API_KEY=" value
+                seen = 1
+              }
+              next
+            }
+            { print }
+            END { if (value != "" && !seen) print "RESEND_API_KEY=" value }
+            AWK
+              if cmp -s .env "$resend_tmp"; then
+                rm -f "$resend_tmp"
+              else
+                mv "$resend_tmp" .env
+              fi
+              chmod 600 .env
+            fi
+            # resend-upsert: end
             # Refuse a broken Caddyfile before anything restarts; the running caddy keeps its config.
             bash apply-caddy.sh validate
             docker compose -f docker-compose.prod.yml --env-file .env pull api web

@@ -19,6 +19,7 @@ SET_E = "            set -e\n"
 COPY_IF = "      - name: Copy stack files\n        if: env.DEPLOY_HOST != ''\n"
 ROLL_IF = "      - name: Roll out\n        if: env.DEPLOY_HOST != ''\n"
 OVERWRITE = "          overwrite: true\n"
+ENVS = "          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER,RESEND_API_KEY\n"
 READY_FOR = "            for i in $(seq 1 30); do\n"
 
 
@@ -48,8 +49,7 @@ def move_copy_after_rollout(text):
 
 def move_overwrite_to_rollout(text):
     text = sub(OVERWRITE, "")(text)
-    return sub("          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER\n",
-               "          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER\n" + OVERWRITE)(text)
+    return sub(ENVS, ENVS + OVERWRITE)(text)
 
 
 MUST_FAIL = {
@@ -82,6 +82,14 @@ MUST_FAIL = {
     "overwrite: false": sub(OVERWRITE, "          overwrite: false\n"),
     "overwrite moved to the rollout step": move_overwrite_to_rollout,
     "apply-caddy.sh dropped from source": sub("deploy/Caddyfile,deploy/apply-caddy.sh,", "deploy/Caddyfile,"),
+    "RESEND_API_KEY dropped from envs": sub(ENVS, "          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER\n"),
+    "RESEND_API_KEY secret mapping removed": sub(
+        "          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}\n", ""
+    ),
+    "RESEND_API_KEY echoed": sub(
+        "            # resend-upsert: start\n",
+        "            echo \"$RESEND_API_KEY\"\n            # resend-upsert: start\n",
+    ),
 }
 
 MUST_PASS = {
