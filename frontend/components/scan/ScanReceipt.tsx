@@ -237,7 +237,7 @@ export function ScanReceipt() {
                 </button>
                 <button
                   ref={uploadButtonRef}
-                  disabled={error === ACCOUNT_DELETED_TEXT || accountDeleted.current}
+                  disabled={error === ACCOUNT_DELETED_TEXT}
                   {...softDisabled(state === 'uploading' || uploadWait.seconds !== null)}
                   onClick={handleUpload}
                   aria-describedby={state === 'preview' ? 'upload-ready-hint' : undefined}
