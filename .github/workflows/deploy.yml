@@ -150,6 +150,11 @@ jobs:
           key.write_text(raw)
           key.chmod(0o600)
           value = os.environ.get("RESEND_API_KEY", "")
+          if value.endswith("\n"):
+              value = value[:-1]
+          if value.endswith("\r"):
+              value = value[:-1]
+          value = value.strip(" \t")
           out = pathlib.Path(secret_path)
           if value == "":
               out.write_bytes(b"")
@@ -184,10 +189,17 @@ jobs:
           script: |
             set -e
             cd /opt/invoflow
+            # Before docker login, so a login or sed failure still removes the staged key.
+            trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT
+            if [ -L .env ]; then
+              echo ".env is a symlink; a symlinked .env is not supported" >&2
+              exit 1
+            fi
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$IMAGE_TAG/" .env
+            # Keep a trailing CR so a CRLF file stays CRLF when this line is line 1.
+            sed -i -E "s/^IMAGE_TAG=[^\r]*(\r?)\$/IMAGE_TAG=${IMAGE_TAG}\1/" .env
             # Stray spaces around DOMAIN would break the Caddy site names and redirect.
-            sed -i -E 's/^DOMAIN=[[:space:]]*([^[:space:]]*)[[:space:]]*$/DOMAIN=\1/' .env
+            sed -i -E 's/^DOMAIN=[ \t]*([^ \t\r]*)[ \t]*(\r?)$/DOMAIN=\1\2/' .env
             # The key arrives in .resend.tmp (stdin from the previous step), never in argv.
             # Empty or missing: leave .env alone. A bad value fails this step.
             # api env_file is in the compose config hash, so up -d recreates api when the line changes.
@@ -200,18 +212,9 @@ jobs:
                 exit 1
               fi
               umask 077
-              if [ -L .env ]; then
-                env_target=$(readlink -f .env) || { echo "RESEND_API_KEY: .env symlink could not be resolved" >&2; exit 1; }
-                if [ ! -f "$env_target" ]; then
-                  echo "RESEND_API_KEY: .env symlink target is missing" >&2
-                  exit 1
-                fi
-              else
-                env_target=.env
-              fi
-              env_dir=$(dirname -- "$env_target")
-              resend_tmp=$(mktemp "$env_dir/.env.XXXXXX")
-              trap 'rm -f "$resend_tmp" "$resend_src"' EXIT
+              env_target=.env
+              resend_tmp=$(mktemp ./.env.XXXXXX)
+              trap 'rm -f "$resend_tmp" "$resend_src" /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT
               if [ -f "$env_target" ]; then awk_input=$env_target; else awk_input=/dev/null; fi
               rc=0
               if awk -f - "$awk_input" > "$resend_tmp" <<'AWK'

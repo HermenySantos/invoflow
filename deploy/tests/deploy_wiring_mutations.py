@@ -98,10 +98,85 @@ MUST_FAIL = {
     "regex drops the equals": sub("RESEND_API_KEY[[:space:]]*=", "RESEND_API_KEY"),
     "drop chmod 600 on the env target": sub('                chmod 600 "$env_target"\n', ""),
     "drop upsert umask 077": sub(
-        "              umask 077\n              if [ -L .env ]; then\n",
-        "              if [ -L .env ]; then\n",
+        "              umask 077\n              env_target=.env\n",
+        "              env_target=.env\n",
     ),
-    "drop upsert trap": sub("              trap 'rm -f \"$resend_tmp\" \"$resend_src\"' EXIT\n", ""),
+    "drop upsert trap": sub(
+        "              trap 'rm -f \"$resend_tmp\" \"$resend_src\" /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT\n",
+        "",
+    ),
+    "drop early resend trap": sub(
+        "            trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT\n",
+        "",
+    ),
+    "key via command substitution in ssh_deploy": sub(
+        "ssh_deploy 'umask 077; rm -f /opt/invoflow/.resend.tmp; cat > /opt/invoflow/.resend.tmp; chmod 600 /opt/invoflow/.resend.tmp' < \"$secretfile\"\n",
+        "ssh_deploy 'umask 077; rm -f /opt/invoflow/.resend.tmp; echo \"$(cat \"$secretfile\")\" | cat > /opt/invoflow/.resend.tmp; chmod 600 /opt/invoflow/.resend.tmp' < \"$secretfile\"\n",
+    ),
+    "printenv passed to python argv": sub(
+        'python3 - "$keyfile" "$secretfile"',
+        'python3 - "$keyfile" "$secretfile" "$(printenv RESEND_API_KEY)"',
+    ),
+    "indirect expansion in ssh_deploy": sub(
+        '"${DEPLOY_USER}@${DEPLOY_HOST}"',
+        '"${DEPLOY_USER}@${DEPLOY_HOST}" "${!v}"',
+    ),
+    "set -o xtrace in the stage step": sub(
+        "          set -euo pipefail\n",
+        "          set -euo pipefail\n          set -o xtrace\n",
+    ),
+    "set -o xtrace in the rollout": sub(
+        "            set -e\n",
+        "            set -e\n            set -o xtrace\n",
+    ),
+    "runner regex loosened to re_.+": sub(
+        're.fullmatch(r"re_[A-Za-z0-9_]+", value)',
+        're.fullmatch(r"re_.+", value)',
+    ),
+    "runner validation removed": sub(
+        """          if value == \"\":
+              out.write_bytes(b\"\")
+              out.chmod(0o600)
+              sys.exit(0)
+          if re.fullmatch(r\"re_[A-Za-z0-9_]+\", value):
+              out.write_bytes(value.encode())
+              out.chmod(0o600)
+              sys.exit(0)
+          sys.stderr.write(\"RESEND_API_KEY malformed\\n\")
+          sys.exit(1)
+""",
+        """          out.write_bytes(value.encode())
+          out.chmod(0o600)
+          sys.exit(0)
+""",
+    ),
+    "python malformed exit 0": sub("          sys.exit(1)\n", "          sys.exit(0)\n"),
+    "stage failure branch does not exit": sub(
+        "            ssh_deploy 'rm -f /opt/invoflow/.resend.tmp' || echo \"could not remove staged Resend file\" >&2\n            exit 1\n",
+        "            ssh_deploy 'rm -f /opt/invoflow/.resend.tmp' || echo \"could not remove staged Resend file\" >&2\n",
+    ),
+    "set -e dropped from the stage step": sub("          set -euo pipefail\n", "          set -uo pipefail\n"),
+    "|| true on the upload ssh": sub(
+        " < \"$secretfile\"\n",
+        " < \"$secretfile\" || true\n",
+    ),
+    "BatchMode removed": sub("              -o BatchMode=yes \\\n", ""),
+    "stage if removed": sub(
+        "      - name: Stage Resend key\n        if: env.DEPLOY_HOST != ''\n",
+        "      - name: Stage Resend key\n",
+    ),
+    "stage umask removed": sub("          umask 077\n", ""),
+    "secret file chmod 644": sub("out.chmod(0o600)", "out.chmod(0o644)"),
+    "remote umask removed": sub("umask 077; rm -f /opt/invoflow/.resend.tmp; cat >", "rm -f /opt/invoflow/.resend.tmp; cat >"),
+    "remote chmod 600 removed": sub("; chmod 600 /opt/invoflow/.resend.tmp'", "'"),
+    "remote rm removed from upload": sub(
+        "umask 077; rm -f /opt/invoflow/.resend.tmp; cat > /opt/invoflow/.resend.tmp",
+        "umask 077; cat > /opt/invoflow/.resend.tmp",
+    ),
+    "runner trap removed": sub(
+        "          trap 'rm -f \"$keyfile\" \"$secretfile\" \"$known\"' EXIT\n",
+        "",
+    ),
     "set -x before upsert": sub(
         "            # resend-upsert: start\n",
         "            set -x\n            # resend-upsert: start\n",
