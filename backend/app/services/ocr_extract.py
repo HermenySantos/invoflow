@@ -41,6 +41,9 @@ _BUYER_HEADER = re.compile(
     r"|^(?:cliente|adquirente|consumidor|customer)\s*:"
     r"|^(?:cliente|adquirente|consumidor|customer)\s*$"
     r"|^para\s*:"
+    r"|^(?:factura|fatura)\s+a\s*:"
+    r"|^destinat[aá]rio\b"
+    r"|^consumidor\s+final\b"
     r"|^nif do cliente\b"
     r"|^contribuinte cliente\b"
     r"|^contribuinte\s*$"
@@ -307,14 +310,24 @@ _FOOTER_LINE = re.compile(
 )
 _TOTAL_LINE = re.compile(r"(?i)^\s*total\b")
 _SELLER_SECTION = re.compile(r"(?i)^\s*(?:fornecedor|emitente|vendedor)\b")
+_NIF_LABEL = re.compile(r"(?i)\b(?:nif|nipc|contribuinte)\b")
+_GENERIC_CONSUMER_NIF = "999999990"
+
+
 def extract_portuguese_nif(text: str) -> Optional[str]:
     """Issuer NIF from one pass over blocks. A buyer-block NIF is never returned."""
     if not text:
         return None
     hits = _nif_hits(text)
+    labelled = [hit for hit in hits if hit[0] == "seller" and hit[2]]
+    if labelled:
+        return labelled[0][1]
     header = [hit for hit in hits if hit[0] == "seller"]
     if header:
         return header[0][1]
+    footer = [hit for hit in hits if hit[0] == "footer" and hit[2]]
+    if footer:
+        return footer[0][1]
     footer = [hit for hit in hits if hit[0] == "footer"]
     if footer:
         return footer[0][1]
@@ -431,6 +444,8 @@ def _line_blocks(lines: list[str]) -> list[str]:
             mode = "footer"
         elif mode == "buyer" and _SELLER_SECTION.match(_normalise_buyer_line(stripped)):
             mode = "seller"
+        elif mode == "buyer" and _shop_after_address(lines, index):
+            mode = "seller"
         blocks.append(mode)
         # The buyer's own NIF line closes the block. A phone number does not.
         labelled_nif = bool(re.search(r"(?i)\b(?:nif|nipc|contribuinte)\b", stripped) and re.search(r"\b\d{9}\b", stripped))
@@ -438,6 +453,48 @@ def _line_blocks(lines: list[str]) -> list[str]:
         if mode == "buyer" and (labelled_nif or valid_nif):
             mode = "seller"
     return blocks
+
+
+def _shop_after_address(lines: list[str], index: int) -> bool:
+    """A shop name after the buyer's address starts the issuer, who has no NIF yet."""
+    line = lines[index].strip()
+    if not line or _is_buyer_header_line(line) or re.search(r"\d", line):
+        return False
+    previous = ""
+    for earlier in range(index - 1, -1, -1):
+        if lines[earlier].strip():
+            previous = lines[earlier].strip()
+            break
+    return bool(re.search(r"\d", previous))
+
+
+def _plain_nif_line(line: str) -> bool:
+    """A NIF line that is not the buyer's Contribuinte or NIPC."""
+    if re.search(r"(?i)cliente|adquirente|consumidor|nipc|contribuinte", line):
+        return False
+    return bool(re.search(r"(?i)\bnif\b", line) and re.search(r"\b\d{9}\b", line))
+
+
+def _shop_before(lines: list[str], index: int) -> bool:
+    """True when a shop line sits above the buyer heading (flattened columns)."""
+    heading = index
+    for earlier in range(index, -1, -1):
+        if _is_buyer_header_line(lines[earlier]):
+            heading = earlier
+            break
+    for earlier in range(heading):
+        raw = lines[earlier].strip()
+        if raw and not _is_buyer_header_line(raw):
+            return True
+    return False
+
+
+def _next_plain_nif(lines: list[str], index: int) -> bool:
+    for later in lines[index + 1 :]:
+        if not later.strip():
+            continue
+        return _plain_nif_line(later)
+    return False
 
 
 def _nearer_role(segment: str) -> Optional[str]:
@@ -452,16 +509,17 @@ def _nearer_role(segment: str) -> Optional[str]:
     return role
 
 
-def _nif_hits(text: str) -> list[tuple[str, str]]:
-    """(role, nif) in reading order. role is seller, buyer, or footer.
+def _nif_hits(text: str) -> list[tuple[str, str, bool]]:
+    """(role, nif, labelled) in reading order.
 
     NIPC and Contribuinte are issuer evidence only outside a buyer block.
-    Emitente / Fornecedor on the same line still names the issuer (N-10).
+    A labelled NIF beats a bare number on an earlier line (a phone, an invoice
+    number, a terminal id). Emitente on the same line still names the issuer.
     """
     lines = text.splitlines()
     blocks = _line_blocks(lines)
-    hits: list[tuple[str, str]] = []
-    for line, block in zip(lines, blocks):
+    hits: list[tuple[str, str, bool]] = []
+    for index, (line, block) in enumerate(zip(lines, blocks)):
         previous = 0
         for match in NIF_BARE.finditer(line):
             digits = match.group(1)
@@ -470,15 +528,19 @@ def _nif_hits(text: str) -> list[tuple[str, str]]:
             segment = line[previous:match.start()]
             previous = match.end()
             nearer = _nearer_role(segment)
+            labelled = bool(_NIF_LABEL.search(segment))
             seller_word = bool(re.search(r"(?i)emitente|fornecedor|vendedor", segment))
             if seller_word and nearer == "seller":
-                hits.append(("seller", digits))
+                role = "seller"
+            elif block == "buyer" and _plain_nif_line(line) and _next_plain_nif(lines, index) and _shop_before(lines, index):
+                role = "seller"
             elif nearer == "buyer" or block == "buyer":
-                hits.append(("buyer", digits))
+                role = "buyer"
             elif block == "footer":
-                hits.append(("footer", digits))
+                role = "footer"
             else:
-                hits.append(("seller", digits))
+                role = "seller"
+            hits.append((role, digits, labelled))
     return hits
 
 

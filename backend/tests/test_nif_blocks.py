@@ -70,18 +70,13 @@ def test_issuer_nif_corpus(name, text, expected):
     assert extract_portuguese_nif(text) == expected, name
 
 
-def test_new_extractor_matches_main_where_main_is_right():
-    regressions = []
-    held = 0
-    for name, text, expected in CORPUS:
-        main = main_nif(text)
-        new = extract_portuguese_nif(text)
-        if main == expected:
-            held += 1
-            if new != main:
-                regressions.append(f"{name}: main {main} new {new}")
-    assert held > 0
-    assert regressions == []
+def test_followup_keeps_the_cases_main_already_gets_right():
+    """Informational on this branch: improvements vs main are allowed."""
+    missed = [
+        name for name, text, expected in CORPUS
+        if main_nif(text) == expected and extract_portuguese_nif(text) != expected
+    ]
+    assert missed == []
 
 
 def test_sr_shop_is_not_the_buyer_when_a_person_follows():
@@ -100,6 +95,23 @@ def test_invalid_checksum_is_not_the_issuer():
     """M3: a labelled number that fails the check digit is skipped."""
     assert extract_portuguese_nif(f"Loja A\nContribuinte n.º {BAD}\nNIF: {S}\nCliente: Maria\nNIF: {B}") == S
     assert extract_portuguese_nif(f"Loja A\nNIF: {BAD}") is None
+
+
+def test_a_labelled_nif_beats_a_phone_or_invoice_number():
+    phone = "912345675"
+    invoice = "100000002"
+    assert extract_portuguese_nif(f"Loja A\nTel: {phone}\nNIF: {S}\nTotal 5,00") == S
+    assert extract_portuguese_nif(f"Loja A\nFatura n.º {invoice}\nNIF: {S}\nTotal 5,00") == S
+    assert extract_portuguese_nif(f"Loja A\nTerminal {invoice}\nNIF {S}\nCliente: Maria\nNIF {B}") == S
+
+
+def test_buyer_heading_before_both_nifs_keeps_the_issuer():
+    assert extract_portuguese_nif(f"Loja A\nCliente: Maria\nNIF {S}\nNIF {B}\nTotal 5,00") == S
+
+
+def test_buyer_block_without_a_nif_does_not_hide_the_later_issuer():
+    assert extract_portuguese_nif(f"Cliente: Maria Sousa\nRua do Sol 1\nLoja A\nNIF: {S}\nTotal 5,00") == S
+    assert extract_portuguese_nif(f"Loja A\nConsumidor final\nNIF: 999999990\nTotal 5,00") is None
 
 
 def test_nipc_outside_a_buyer_block_is_the_issuer():
