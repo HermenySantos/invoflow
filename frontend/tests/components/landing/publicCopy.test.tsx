@@ -145,9 +145,11 @@ describe('waitlist homepage', () => {
       submit.focus();
       fireEvent.click(submit);
       const phrase = 'Pode tentar novamente daqui a 3 segundos.';
-      await waitFor(() => expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(phrase));
+      await waitFor(() => {
+        expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(phrase);
+        expect(document.querySelector('[data-testid="rate-limit-region"]')).toHaveTextContent(phrase);
+      });
       const region = document.querySelector('[data-testid="rate-limit-region"]') as HTMLElement;
-      expect(region).toHaveTextContent(phrase);
       expect(screen.getByRole('button', { name: 'Avisem-me' })).toBe(submit);
       expect(submit).toHaveAttribute('aria-disabled', 'true');
       expect(submit).not.toBeDisabled();

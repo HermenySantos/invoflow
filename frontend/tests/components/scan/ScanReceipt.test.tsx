@@ -194,10 +194,12 @@ describe('ScanReceipt when the upload is rate limited (429)', () => {
     upload.focus();
     fireEvent.click(upload);
 
-    const notice = await screen.findByRole('status');
+    await waitFor(() =>
+      expectRegionSays(regionBefore, 'Pode tentar novamente daqui a 3 segundos.'),
+    );
+    const notice = getRateLimitRegion();
     expect(notice).toBe(regionBefore);
     expect(notice).toHaveAttribute('aria-atomic', 'true');
-    expectRegionSays(notice, 'Pode tentar novamente daqui a 3 segundos.');
     expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
     expect(notice.textContent).not.toContain('Demasiados pedidos');
     expect(notice.textContent).not.toContain('O ficheiro continua selecionado');

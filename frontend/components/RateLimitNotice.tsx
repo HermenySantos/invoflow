@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { clsx } from 'clsx';
 import {
@@ -6,6 +6,7 @@ import {
   rateLimitSizerPhrases,
   rateLimitUnit,
   type RateLimitLang,
+  type RateLimitUnit,
 } from '@/lib/rateLimitCopy';
 
 /**
@@ -32,36 +33,41 @@ export function RateLimitNotice({
   lang?: RateLimitLang;
 }) {
   const [anchor, setAnchor] = useState<number | null>(null);
-  const [announced, setAnnounced] = useState<string>('');
-  const announcedMark = useRef<{ unit: string; at: number } | null>(null);
+  const [announced, setAnnounced] = useState('');
+  const [mark, setMark] = useState<{ unit: RateLimitUnit; at: number } | null>(null);
 
   if (seconds != null && (anchor == null || seconds > anchor)) {
     setAnchor(seconds);
   }
 
-  useEffect(() => {
-    if (seconds == null) {
+  // Chosen during render, in the same commit as the visible line. An effect
+  // would leave the region empty for a frame, which a busy runner asserts on
+  // and a screen reader can announce as silence.
+  if (seconds == null) {
+    if (announced !== '' || mark !== null) {
       setAnnounced('');
-      announcedMark.current = null;
-      return;
+      setMark(null);
     }
-    const mark = announcedMark.current;
-    if (mark && seconds > mark.at) announcedMark.current = null;
+  } else {
     const unit = rateLimitUnit(seconds);
-    const fresh = announcedMark.current;
-    if (fresh && fresh.unit === unit) return;
-    if (fresh && fresh.at - seconds < ANNOUNCE_GAP_SECONDS) return;
-    announcedMark.current = { unit, at: seconds };
-    setAnnounced(rateLimitPhrase(seconds, lang));
-  }, [seconds, lang]);
+    const fresh = mark != null && seconds > mark.at ? null : mark;
+    const suppress =
+      fresh != null && (fresh.unit === unit || fresh.at - seconds < ANNOUNCE_GAP_SECONDS);
+    if (suppress && fresh != null) {
+      const held = rateLimitPhrase(fresh.at, lang);
+      if (announced !== held) setAnnounced(held);
+    } else {
+      const next = rateLimitPhrase(seconds, lang);
+      if (announced !== next || mark?.unit !== unit || mark?.at !== seconds) {
+        setMark({ unit, at: seconds });
+        setAnnounced(next);
+      }
+    }
+  }
 
   useEffect(() => {
     if (seconds != null || anchor == null) return;
-    const dismiss = () => {
-      setAnchor(null);
-      setAnnounced('');
-      announcedMark.current = null;
-    };
+    const dismiss = () => setAnchor(null);
     window.addEventListener('pointerdown', dismiss, true);
     window.addEventListener('click', dismiss, true);
     window.addEventListener('keydown', dismiss, true);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import type { Document } from '@/lib/api';
@@ -195,7 +195,7 @@ describe('receipt page save error copy from the API', () => {
       const region = getRateLimitRegion();
       expect(region).toBe(regionBefore);
       expect(region).not.toContainElement(notice);
-      expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.');
+      await waitFor(() => expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.'));
       expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
       expect(notice.textContent).not.toContain('Demasiados pedidos');
       expect(notice.textContent).not.toContain('As alterações não foram guardadas');

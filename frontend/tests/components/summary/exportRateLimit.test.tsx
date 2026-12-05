@@ -92,7 +92,9 @@ describe('summary export when rate limited (429)', () => {
     const region = getRateLimitRegion();
     expect(region).toBe(regionBefore);
     expect(region).not.toContainElement(notice);
-    expectRegionSays(region, `Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
+    await waitFor(() =>
+      expectRegionSays(region, `Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`),
+    );
     expect(notice).toHaveTextContent(`Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
     expect(notice.textContent).not.toContain('Demasiados pedidos');
     expect(notice.textContent).not.toMatch(/Tente (novamente|outra vez)/i);

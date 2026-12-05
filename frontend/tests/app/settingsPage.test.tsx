@@ -716,7 +716,7 @@ describe('Exportar os meus dados', () => {
       const region = getRateLimitRegion();
       expect(region).toBe(regionBefore);
       expect(region).not.toContainElement(notice);
-      expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.');
+      await waitFor(() => expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.'));
       expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
       expect(notice.textContent).not.toContain('Demasiados pedidos');
       expect(screen.queryByText(/Demasiados pedidos/)).not.toBeInTheDocument();
