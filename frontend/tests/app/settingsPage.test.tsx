@@ -284,6 +284,13 @@ describe('Exportar os meus dados', () => {
     renderSettings();
 
     expect(await screen.findByText('ana@empresa.pt')).toBeInTheDocument();
+    const placeholder = document.querySelector('div.mt-4.h-11');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder).toHaveAttribute('aria-hidden', 'true');
+    expect(placeholder).not.toHaveAttribute('tabindex');
+    const focused = document.activeElement;
+    (placeholder as HTMLElement).focus();
+    expect(document.activeElement).toBe(focused);
     expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
@@ -328,11 +335,14 @@ describe('Exportar os meus dados', () => {
     renderSettings();
 
     const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    exportButton.focus();
     await act(async () => {
       fireEvent.click(exportButton);
     });
 
     const alert = await screen.findByRole('alert');
+    const signOut = screen.getByRole('button', { name: 'Terminar sessão' });
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(alert).toHaveTextContent('A sua conta foi eliminada.');
     expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument();

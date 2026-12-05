@@ -45,6 +45,7 @@ function SettingsContent() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [accountStatus, setAccountStatus] = useState<'pending' | 'active' | 'deleted'>('pending');
+  const [focusDeletedSignOut, setFocusDeletedSignOut] = useState(false);
   const exportWait = useRetryCountdown();
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
@@ -82,6 +83,7 @@ function SettingsContent() {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
         if (gone) {
           setAccountStatus('deleted');
+          setFocusDeletedSignOut(true);
           setExportError(null);
         } else {
           setExportError(EXPORT_FAILED);
@@ -111,15 +113,17 @@ function SettingsContent() {
           </div>
         </dl>
 
-        {accountReady && !accountDeleted && (
+        {accountStatus === 'pending' ? (
+          <div aria-hidden="true" className="mt-4 h-11" />
+        ) : !accountDeleted ? (
           <button
             type="button"
             onClick={() => setConfirmSignOut(true)}
-            className="mt-4 w-full btn-secondary btn-md min-h-11"
+            className="mt-4 w-full btn-secondary px-4 py-2 text-base min-h-11"
           >
             Terminar sessão
           </button>
-        )}
+        ) : null}
         <a
           href="mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow"
           className="mt-3 inline-flex min-h-11 items-center rounded text-sm font-medium text-[var(--ff-accent)] underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#143D32]"
@@ -193,7 +197,7 @@ function SettingsContent() {
             <h2 id="settings-deleted-message" className="text-sm font-semibold text-[var(--ff-text)]">
               {ACCOUNT_DELETED_TEXT}
             </h2>
-            <SignOutSessionButton describedBy="settings-deleted-message" />
+            <SignOutSessionButton autoFocus={focusDeletedSignOut} describedBy="settings-deleted-message" />
           </div>
         </section>
       ) : accountReady ? (
