@@ -35,6 +35,10 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 
 _MOCK_URL_SECRET = (get_settings().mock_url_secret or secrets.token_hex(32)).encode()
 
+# 10 MB at 300 kbit/s takes about 4.7 minutes. Five minutes is the shortest
+# round window that still finishes that upload, with a little room for a stall.
+PRESIGN_PUT_SECONDS = 300
+
 
 def _mock_signature(storage_key: str, expires: int) -> str:
     message = f"{storage_key}:{expires}".encode()
@@ -126,7 +130,7 @@ class StorageService:
         safe_filename = "".join(c if c.isalnum() or c in ".-_" else "_" for c in filename)
         return f"{user_id}/{timestamp}/{unique_id}_{safe_filename}"
 
-    def get_upload_url(self, storage_key: str, content_type: str, expires_in: int = 900) -> str:
+    def get_upload_url(self, storage_key: str, content_type: str, expires_in: int = PRESIGN_PUT_SECONDS) -> str:
         if self.mock_mode:
             # Relative URL so the Next.js rewrite (or same-origin API) can proxy it.
             return sign_mock_url("/api/files/mock-upload/", storage_key, expires_in)

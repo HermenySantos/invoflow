@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Clock, Download, Loader2, X } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -15,6 +15,44 @@ import { rateLimitStatus } from '@/lib/rateLimitCopy';
 import { RateLimitButtonText } from '@/components/RateLimitButtonText';
 
 const EXPORT_FAILED = 'Não foi possível exportar os seus dados. Tente novamente.';
+
+/** A hung account check gives up and shows the normal page, the same as a failed check. */
+const ACCOUNT_STATUS_TIMEOUT_MS = 8000;
+/** A fast check must not flash the spinner. It stays invisible until this delay. */
+const PENDING_SPINNER_DELAY_MS = 300;
+
+function PendingSignOutSlot() {
+  const [spinnerVisible, setSpinnerVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSpinnerVisible(true), PENDING_SPINNER_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div
+      aria-hidden="true"
+      className="mt-4 flex h-11 w-full items-center justify-center rounded-md border border-[var(--ff-border)]"
+    >
+      <Loader2
+        className={`h-4 w-4 animate-spin text-gray-900 motion-reduce:animate-none ${spinnerVisible ? '' : 'opacity-0'}`}
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
+function focusMovesToDeletedSignOut(active: Element | null, exportButton: HTMLElement | null): boolean {
+  if (active == null || active === document.body || active === document.documentElement) return true;
+  if (!(active instanceof Element)) return false;
+  if (exportButton != null && (active === exportButton || exportButton.contains(active))) return true;
+  const danger = document.getElementById('danger-heading')?.closest('section');
+  if (danger?.contains(active)) return true;
+  const data = document.getElementById('data-heading')?.closest('section');
+  if (data?.contains(active)) return true;
+  const account = document.getElementById('account-heading')?.closest('section');
+  // Enviar comentários stays. The account Terminar sessão button does not.
+  if (account?.contains(active) && active.closest('button')) return true;
+  return false;
+}
 
 /** On unless NEXT_PUBLIC_ACCOUNT_EXPORT=0, which matches a backend with ACCOUNT_EXPORT_ENABLED=false. */
 const accountExportEnabled = () => process.env.NEXT_PUBLIC_ACCOUNT_EXPORT !== '0';
@@ -46,23 +84,30 @@ function SettingsContent() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [accountStatus, setAccountStatus] = useState<'pending' | 'active' | 'deleted'>('pending');
   const [focusDeletedSignOut, setFocusDeletedSignOut] = useState(false);
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
   const exportWait = useRetryCountdown();
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
 
   useEffect(() => {
-    let cancelled = false;
+    let settled = false;
+    const apply = (next: 'active' | 'deleted') => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      setAccountStatus((status) => (next === 'deleted' ? 'deleted' : status === 'deleted' ? status : 'active'));
+    };
+    const timer = window.setTimeout(() => apply('active'), ACCOUNT_STATUS_TIMEOUT_MS);
     api.getDocuments({ page_size: 1 }).then(
-      () => {
-        if (!cancelled) setAccountStatus((status) => (status === 'pending' ? 'active' : status));
-      },
+      () => apply('active'),
       (err) => {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
-        if (!cancelled) setAccountStatus((status) => (status === 'deleted' ? status : gone ? 'deleted' : 'active'));
+        apply(gone ? 'deleted' : 'active');
       },
     );
     return () => {
-      cancelled = true;
+      settled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -83,7 +128,7 @@ function SettingsContent() {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
         if (gone) {
           setAccountStatus('deleted');
-          setFocusDeletedSignOut(true);
+          setFocusDeletedSignOut(focusMovesToDeletedSignOut(document.activeElement, exportButtonRef.current));
           setExportError(null);
         } else {
           setExportError(EXPORT_FAILED);
@@ -96,10 +141,13 @@ function SettingsContent() {
 
   return (
     <div className="space-y-8 px-4 pt-6 md:px-0">
-      <section aria-labelledby="account-heading">
+      <section aria-labelledby="account-heading" aria-busy={accountStatus === 'pending' || undefined}>
         <h2 id="account-heading" className="sr-only">
           Conta
         </h2>
+        <p role="status" className="sr-only">
+          {accountStatus === 'pending' ? 'A carregar…' : ''}
+        </p>
         <dl className="card divide-y divide-[var(--ff-border)]">
           {name && (
             <div className="px-4 py-3">
@@ -114,7 +162,7 @@ function SettingsContent() {
         </dl>
 
         {accountStatus === 'pending' ? (
-          <div aria-hidden="true" className="mt-4 h-11" />
+          <PendingSignOutSlot />
         ) : !accountDeleted ? (
           <button
             type="button"
@@ -141,6 +189,7 @@ function SettingsContent() {
         {exportEnabled ? (
           <>
             <button
+              ref={exportButtonRef}
               type="button"
               {...softDisabled(exporting || exportWait.seconds !== null)}
               onClick={exportData}
@@ -156,7 +205,7 @@ function SettingsContent() {
               ) : (
                 <>
                   {exporting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   ) : (
                     <Download className="w-4 h-4" aria-hidden="true" />
                   )}

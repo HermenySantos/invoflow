@@ -1,5 +1,6 @@
 """Account erase against R2, simulated with moto. Mock storage never reaches this path."""
 
+import time
 import uuid
 
 import boto3
@@ -98,6 +99,49 @@ def test_a_head_error_keeps_the_erase_from_calling_clerk(r2, monkeypatch):
         _finish_files_and_clerk("user_r2", delete_clerk=True)
     assert raised.value.code == "files_failed"
     assert called == []
+
+
+def test_r2_erase_deletes_an_unconfirmed_upload_under_the_prefix(
+    client: TestClient, r2, monkeypatch
+):
+    """Erase removes every key under the Clerk id, including one that was never confirmed."""
+    from app.services.storage import PRESIGN_PUT_SECONDS
+
+    storage, s3 = r2
+    clerk_id = f"user_{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(get_settings(), "clerk_secret_key", "sk_test_fixture")
+    monkeypatch.setattr("app.services.account_delete.delete_clerk_user", lambda cid: None)
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(clerk_id, "r2@example.com", False)
+    try:
+        issued = client.post(
+            "/api/documents/upload-url",
+            json={"filename": "tarde.jpg", "content_type": "image/jpeg"},
+        )
+        assert issued.status_code == 200, issued.text
+        body = issued.json()
+        assert body["expires_in"] == PRESIGN_PUT_SECONDS == 300
+        assert "/api/files/mock-upload/" not in body["upload_url"]
+        from urllib.parse import parse_qs, urlparse
+
+        query = parse_qs(urlparse(body["upload_url"]).query)
+        if "X-Amz-Expires" in query:
+            assert query["X-Amz-Expires"] == ["300"]
+        else:
+            remaining = int(query["Expires"][0]) - int(time.time())
+            assert 290 <= remaining <= 300
+        key = body["storage_key"]
+        assert key.startswith(f"{clerk_id}/")
+        s3.put_object(Bucket="invoflow-test", Key=key, Body=b"orphan-bytes", ContentType="image/jpeg")
+        stray = f"{clerk_id}/stray/never-confirmed.bin"
+        s3.put_object(Bucket="invoflow-test", Key=stray, Body=b"stray")
+
+        deleted = client.delete("/api/account")
+        assert deleted.status_code == 204, deleted.text
+        assert storage.list_prefix(f"{clerk_id}/") == []
+        listed = s3.list_objects_v2(Bucket="invoflow-test", Prefix=f"{clerk_id}/")
+        assert listed.get("Contents") in (None, [])
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_r2_delete_removes_objects_and_calls_clerk(client: TestClient, db: Session, r2, monkeypatch):

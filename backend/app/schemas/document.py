@@ -17,7 +17,7 @@ class UploadUrlResponse(BaseModel):
     """Response with presigned upload URL."""
     upload_url: str
     storage_key: str
-    expires_in: int = 900  # 15 minutes
+    expires_in: int = 300  # 5 minutes
 
 
 class DocumentCreate(BaseModel):

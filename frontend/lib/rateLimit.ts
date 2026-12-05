@@ -22,8 +22,9 @@ export function parseRetryAfter(value: string | null | undefined, now: number = 
 }
 
 /**
- * Seconds to wait before retrying a rate-limited request, or null when `err` is not a 429.
- * Reads `retryAfter` (the Retry-After header), then "Aguarde N segundo(s)", "Aguarde N minuto(s)", or "Aguarde N s".
+ * Seconds the control stays locked, or null when `err` is not a 429.
+ * Retry-After wins and is not rounded up to a minute: a 61s header locks for 61s
+ * even when the sentence says "2 minutos". With no header, the sentence is read as written.
  */
 export function rateLimitWait(err: unknown): number | null {
   if (typeof err !== 'object' || err === null) return null;

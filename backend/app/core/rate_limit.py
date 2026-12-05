@@ -15,9 +15,14 @@ from app.core.config import get_settings
 settings = get_settings()
 
 def rate_limit_message(seconds: int) -> str:
-    """Whole minutes when the wait is at least a minute. Shorter waits stay in seconds."""
-    if seconds >= 60 and seconds % 60 == 0:
-        minutes = seconds // 60
+    """Sentence only. The Retry-After header stays `seconds`.
+
+    From one minute up the sentence uses whole minutes, rounded up, so 61 is
+    "2 minutos" and never "1 minuto". The lock itself is still 61 seconds.
+    Under a minute the sentence stays in seconds and matches exactly.
+    """
+    if seconds >= 60:
+        minutes = math.ceil(seconds / 60)
         unit = "minuto" if minutes == 1 else "minutos"
         return f"Demasiados pedidos. Aguarde {minutes} {unit} e tente novamente."
     unit = "segundo" if seconds == 1 else "segundos"

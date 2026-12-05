@@ -417,7 +417,12 @@ export default function ReceiptDetailPage() {
       setIsSaving(true);
       setError(null);
       
-      await api.updateDocument(document.id, confirmed);
+      const updated = await api.updateDocument(document.id, confirmed);
+      setDocument((current) => {
+        if (!current || current.id !== document.id) return current;
+        const next = updated && updated.id === current.id ? { ...current, ...updated } : current;
+        return { ...next, status: 'ready' };
+      });
       backToList();
     } catch (err) {
       console.error('Failed to confirm:', err);
@@ -1293,8 +1298,8 @@ export default function ReceiptDetailPage() {
             <RateLimitNotice message={saveWait.message} className="mb-3" />
             {/* Keep the amounts in view next to the action that confirms them */}
             {!isEditing && (
-              <dl className="flex justify-between text-sm mb-3" aria-label="Valores do recibo">
-                <div className="flex gap-1.5">
+              <dl className="flex justify-between text-sm" aria-label="Valores do recibo">
+                <div className={`flex gap-1.5${document.status === 'ready' ? '' : ' mb-3'}`}>
                   <dt className="text-[var(--ff-text-muted)]">Total</dt>
                   <dd className="font-semibold text-gray-900">{formatCurrency(document.gross_amount)}</dd>
                 </div>
@@ -1418,30 +1423,32 @@ export default function ReceiptDetailPage() {
                   ) : null}
                 </div>
               ) : null}
-              <button
-                {...softDisabled(isSaving || saveWait.seconds !== null)}
-                onClick={handleConfirm}
-                disabled={!isConcreteDocumentType(confirmChosen) || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
-                aria-describedby={confirmDescribedBy}
-                className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
-              >
-                {isSaving ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    A guardar...
-                  </>
-                ) : saveWait.seconds !== null ? (
-                  <>
-                    <Clock className="w-5 h-5" aria-hidden="true" />
-                    <RateLimitButtonText seconds={saveWait.seconds} />
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle className="w-5 h-5" />
-                    Está correto
-                  </>
-                )}
-              </button>
+              {document.status !== 'ready' ? (
+                <button
+                  {...softDisabled(isSaving || saveWait.seconds !== null)}
+                  onClick={handleConfirm}
+                  disabled={!isConcreteDocumentType(confirmChosen) || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
+                  aria-describedby={confirmDescribedBy}
+                  className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      A guardar...
+                    </>
+                  ) : saveWait.seconds !== null ? (
+                    <>
+                      <Clock className="w-5 h-5" aria-hidden="true" />
+                      <RateLimitButtonText seconds={saveWait.seconds} />
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle className="w-5 h-5" />
+                      Está correto
+                    </>
+                  )}
+                </button>
+              ) : null}
               </>
             )}
           </div>

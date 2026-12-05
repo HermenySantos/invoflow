@@ -41,7 +41,7 @@ class TestDocumentAPI:
         data = response.json()
         assert "upload_url" in data
         assert "storage_key" in data
-        assert data["expires_in"] == 900
+        assert data["expires_in"] == 300
         assert "test-user-001" in data["storage_key"]
 
     def test_create_document(self, client: TestClient, mock_user_headers: dict):

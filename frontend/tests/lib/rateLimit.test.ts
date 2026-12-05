@@ -25,6 +25,14 @@ describe('rateLimitWait', () => {
     expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(10), retryAfter: 42 })).toBe(42);
   });
 
+  it('keeps Retry-After 61 as a 61s lock while the sentence says 2 minutos', () => {
+    const message = 'Demasiados pedidos. Aguarde 2 minutos e tente novamente.';
+    expect(rateLimitWait({ status: 429, message, retryAfter: 61 })).toBe(61);
+    expect(message).toContain('2 minutos');
+    expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(61), retryAfter: 61 })).toBe(61);
+    expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(61), retryAfter: null })).toBe(61);
+  });
+
   it('falls back to "Aguarde N s" in the detail', () => {
     expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(17), retryAfter: null })).toBe(17);
   });
