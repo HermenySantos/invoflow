@@ -34,10 +34,17 @@ def receipt(**fields) -> Document:
 
 
 class StubStorage:
-    """Stands in for R2: get_file is the only call the export needs."""
+    """Stands in for R2. The export streams the object instead of buffering it."""
     mock_mode = False
 
-    def get_file(self, key):
+    def content_length(self, key):
+        return len(self._bytes(key))
+
+    def copy_object(self, key, dest):
+        dest.write(self._bytes(key))
+        return True
+
+    def _bytes(self, key):
         return b"original bytes for " + key.encode()
 
 

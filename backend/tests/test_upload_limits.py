@@ -1,22 +1,32 @@
 """Upload size is enforced on the presigned PUT, on confirm, and on every read."""
 
 import asyncio
+import io
+import threading
+import time
 import uuid
+import zipfile
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
+from PIL import Image
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.documents import FILE_SIZE_MISMATCH_DETAIL
+from app.api.documents import FILE_SIZE_MISMATCH_DETAIL, HIDDEN_KEY_DETAIL
+from app.main import app
 from app.models.document import Document
 from app.models.user import User
 from app.services.account_export import AccountExportService
 from app.services.export import ExportService
 from app.services.processing import _read_into
 from app.services.storage import MAX_FILE_SIZE, StoredObjectTooLarge, file_too_large_detail, get_storage_service
+from app.services.uploads import prepare_upload
 
 _JPEG = b"\xff\xd8\xff\xd9"
 
@@ -84,6 +94,32 @@ def test_upload_url_rejects_a_declared_size_over_the_cap(client: TestClient):
     )
     assert response.status_code == 413
     assert response.json()["detail"] == "File size exceeds maximum allowed size of 10MB"
+
+
+def test_upload_url_accepts_exactly_ten_mebibytes_and_rejects_one_more(client: TestClient):
+    """B4: `>=` would refuse a file of exactly 10 MiB."""
+    headers = _headers("boundary")
+    exact = client.post(
+        "/api/documents/upload-url",
+        headers=headers,
+        json={
+            "filename": "exact.jpg",
+            "content_type": "image/jpeg",
+            "file_size": MAX_FILE_SIZE,
+        },
+    )
+    assert exact.status_code == 200, exact.text
+    over = client.post(
+        "/api/documents/upload-url",
+        headers=headers,
+        json={
+            "filename": "over.jpg",
+            "content_type": "image/jpeg",
+            "file_size": MAX_FILE_SIZE + 1,
+        },
+    )
+    assert over.status_code == 413
+    assert over.json()["detail"] == file_too_large_detail()
 
 
 def test_upload_url_schema_defaults_to_five_minutes():
@@ -303,19 +339,12 @@ def test_get_file_reads_with_a_byte_cap(monkeypatch):
     assert all(amt is not None and amt <= MAX_FILE_SIZE + 1 for amt in body_reads)
 
 
-def test_export_and_ocr_do_not_read_an_oversized_object(db: Session, r2, monkeypatch):
+def test_export_streams_an_oversized_object_and_ocr_does_not(db: Session, r2, monkeypatch):
     storage, s3 = r2
     monkeypatch.setattr("app.services.storage.MAX_FILE_SIZE", 8)
     key = "user_r2/export.bin"
-    s3.put_object(Bucket="invoflow-test", Key=key, Body=b"0123456789")
-    reads = []
-
-    def spy_get(**kwargs):
-        reads.append(kwargs)
-        raise AssertionError("get_object was called")
-
-    monkeypatch.setattr(s3, "get_object", spy_get)
-
+    payload = b"0123456789"
+    s3.put_object(Bucket="invoflow-test", Key=key, Body=payload)
     user = User(clerk_id="user_r2", email="r2@example.com")
     db.add(user)
     db.commit()
@@ -324,12 +353,39 @@ def test_export_and_ocr_do_not_read_an_oversized_object(db: Session, r2, monkeyp
         storage_key=key,
         original_filename="export.bin",
         mime_type="application/octet-stream",
-        status="processing",
+        status="ready",
+        document_type="FT",
+        vendor_name="Mercado",
+        document_date=date(2026, 9, 15),
+        net_amount=Decimal("10.00"),
+        vat_amount=Decimal("2.30"),
+        gross_amount=Decimal("12.30"),
     )
-    assert ExportService()._get_file_content(key) is None
-    assert AccountExportService()._owned_file(document, user) is None
+    db.add(document)
+    db.commit()
+
+    archive_bytes, _name = ExportService().generate_export(db, user.id, [document], "2026-09")
+    archive = zipfile.ZipFile(io.BytesIO(archive_bytes))
+    originals = [name for name in archive.namelist() if name.startswith("receipts/")]
+    assert originals
+    assert archive.read(originals[0]) == payload
+
+    account_bytes, _account_name = AccountExportService().build(db, user)
+    account = zipfile.ZipFile(io.BytesIO(account_bytes))
+    owned = [name for name in account.namelist() if name.startswith("ficheiros/")]
+    assert owned
+    assert account.read(owned[0]) == payload
+
+    reads = []
+    real_get = s3.get_object
+
+    def spy_get(**kwargs):
+        reads.append(kwargs)
+        return real_get(**kwargs)
+
+    monkeypatch.setattr(s3, "get_object", spy_get)
     with pytest.raises(StoredObjectTooLarge):
-        asyncio.run(_read_into(db, document))
+        asyncio.run(_read_into(lambda: db, document.id, key, document.mime_type))
     assert reads == []
 
 
@@ -420,3 +476,321 @@ def test_a_hidden_receipt_does_not_block_a_new_row_for_the_same_key(client: Test
         )
     )
     db.commit()
+
+
+def _photo() -> tuple[bytes, bytes]:
+    """A real receipt image, saved as a JPEG that prepare_upload re-encodes."""
+    source = Path(__file__).parent / "fixtures" / "sbento.png"
+    image = Image.open(source).convert("RGB")
+    output = io.BytesIO()
+    image.save(output, format="JPEG", quality=40)
+    original = output.getvalue()
+    prepared = prepare_upload(original)
+    assert prepared is not None
+    assert prepared != original
+    assert len(prepared) != len(original)
+    return original, prepared
+
+
+def _confirm_body(key: str, size: int) -> dict:
+    return {
+        "storage_key": key,
+        "original_filename": "recibo.jpg",
+        "mime_type": "image/jpeg",
+        "file_size": size,
+    }
+
+
+def test_confirming_a_reencoded_jpeg_again_keeps_the_file(client: TestClient, db: Session):
+    """D1: without the live-row return, the second confirm sees the new size and deletes the file."""
+    original, prepared = _photo()
+    headers = _headers("reencode")
+    storage = get_storage_service()
+    key = f"{headers['X-Mock-User-Id']}/recibo.jpg"
+    assert client.put(storage.get_upload_url(key, "image/jpeg"), content=original).status_code == 200
+    body = _confirm_body(key, len(original))
+    first = client.post("/api/documents", headers=headers, json=body)
+    second = client.post("/api/documents", headers=headers, json=body)
+    assert first.status_code == 201, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["id"] == second.json()["id"]
+    assert first.json()["file_size"] == len(prepared)
+    assert first.json()["file_size"] != len(original)
+    assert storage.get_file(key) == prepared
+    rows = db.query(Document).filter(Document.storage_key == key).all()
+    assert len(rows) == 1
+    assert rows[0].deleted_at is None
+
+
+def test_overlapping_confirms_of_a_reencoded_jpeg_keep_the_file(monkeypatch):
+    """Two confirms share the key. The first re-encodes before it commits; the second must not delete it."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import QueuePool
+
+    from app.core.database import Base, get_db
+
+    original, prepared = _photo()
+    headers = _headers("overlap")
+    storage = get_storage_service()
+    key = f"{headers['X-Mock-User-Id']}/recibo.jpg"
+    engine = create_engine(
+        "sqlite:///file:confirm-overlap?mode=memory&cache=shared&uri=true",
+        connect_args={"check_same_thread": False},
+        pool_size=4,
+        max_overflow=4,
+        poolclass=QueuePool,
+    )
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine)
+
+    def override():
+        session = sessions()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    previous = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = override
+    import app.api.documents as documents_api
+
+    # SQLite holds a write lock for the whole transaction, which hides this race.
+    # Committing after the lookup is what Postgres already does for a reader, and
+    # it is what lets the second confirm reach the object while the first replaces it.
+    real_live = documents_api._live_document
+    real_keys = documents_api._documents_for_key
+
+    def release_live(session, user_id, storage_key):
+        found = real_live(session, user_id, storage_key)
+        session.commit()
+        return found
+
+    def release_keys(session, user_id, storage_key):
+        found = real_keys(session, user_id, storage_key)
+        session.commit()
+        return found
+
+    monkeypatch.setattr(documents_api, "_live_document", release_live)
+    monkeypatch.setattr(documents_api, "_documents_for_key", release_keys)
+    real_replace = storage.replace_file
+
+    def replace_then_wait(storage_key, content):
+        real_replace(storage_key, content)
+        if storage_key == key:
+            time.sleep(0.3)
+
+    monkeypatch.setattr(storage, "replace_file", replace_then_wait)
+    try:
+        ready = sessions()
+        ready.add(User(clerk_id=headers["X-Mock-User-Id"], email=headers["X-Mock-User-Email"]))
+        ready.commit()
+        ready.close()
+        with TestClient(app) as setup:
+            assert setup.put(storage.get_upload_url(key, "image/jpeg"), content=original).status_code == 200
+        body = _confirm_body(key, len(original))
+        barrier = threading.Barrier(2)
+        results: list[tuple[int, str]] = []
+
+        def confirm() -> None:
+            with TestClient(app) as local:
+                barrier.wait(timeout=10)
+                response = local.post("/api/documents", headers=headers, json=body)
+            results.append((response.status_code, response.text))
+
+        threads = [threading.Thread(target=confirm) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        assert all(not thread.is_alive() for thread in threads)
+        assert sorted(status for status, _text in results) == [200, 201], results
+        assert storage.get_file(key) == prepared
+        check = sessions()
+        try:
+            live = (
+                check.query(Document)
+                .filter(Document.storage_key == key, Document.deleted_at.is_(None))
+                .all()
+            )
+            assert len(live) == 1
+        finally:
+            check.close()
+    finally:
+        if previous is not None:
+            app.dependency_overrides[get_db] = previous
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_confirming_a_hidden_reencoded_jpeg_keeps_the_file(client: TestClient, db: Session):
+    """D3: a lookup that ignores deleted_at returns the hidden row instead of leaving the file alone."""
+    original, prepared = _photo()
+    headers = _headers("hidden")
+    storage = get_storage_service()
+    key = f"{headers['X-Mock-User-Id']}/recibo.jpg"
+    assert client.put(storage.get_upload_url(key, "image/jpeg"), content=original).status_code == 200
+    body = _confirm_body(key, len(original))
+    created = client.post("/api/documents", headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    stored = db.get(Document, created.json()["id"])
+    stored.deleted_at = stored.created_at
+    db.commit()
+
+    again = client.post("/api/documents", headers=headers, json=body)
+    assert again.status_code == 409, again.text
+    assert again.json()["detail"] == HIDDEN_KEY_DETAIL
+    assert storage.get_file(key) == prepared
+    rows = db.query(Document).filter(Document.storage_key == key).all()
+    assert len(rows) == 1
+    assert rows[0].deleted_at is not None
+
+
+def test_a_lost_confirm_race_returns_the_existing_row(client: TestClient, db: Session, monkeypatch):
+    """D2: without the IntegrityError handler the lost insert is a 500."""
+    import app.api.documents as documents_api
+
+    headers = _headers("race")
+    storage = get_storage_service()
+    key = f"{headers['X-Mock-User-Id']}/race.jpg"
+    assert client.put(storage.get_upload_url(key, "image/jpeg"), content=_JPEG).status_code == 200
+    body = _confirm_body(key, len(_JPEG))
+    body["original_filename"] = "race.jpg"
+    first = client.post("/api/documents", headers=headers, json=body)
+    assert first.status_code == 201, first.text
+
+    live_calls = {"n": 0}
+    key_calls = {"n": 0}
+    real_live = documents_api._live_document
+    real_keys = documents_api._documents_for_key
+
+    def miss_live(session, user_id, storage_key):
+        live_calls["n"] += 1
+        if live_calls["n"] == 1:
+            return None
+        return real_live(session, user_id, storage_key)
+
+    def miss_keys(session, user_id, storage_key):
+        key_calls["n"] += 1
+        if key_calls["n"] == 1:
+            return []
+        return real_keys(session, user_id, storage_key)
+
+    monkeypatch.setattr(documents_api, "_live_document", miss_live)
+    monkeypatch.setattr(documents_api, "_documents_for_key", miss_keys)
+    second = client.post("/api/documents", headers=headers, json=body)
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == first.json()["id"]
+    assert storage.get_file(key) == _JPEG
+
+
+def test_storage_presign_refuses_a_length_over_the_cap(r2):
+    """B3: the route check is not the only cap. The presign itself refuses."""
+    storage, _s3 = r2
+    key = "user_r2/cap.jpg"
+    with pytest.raises(ValueError):
+        storage.get_upload_url(key, "image/jpeg", content_length=MAX_FILE_SIZE + 1)
+    url = storage.get_upload_url(key, "image/jpeg", content_length=MAX_FILE_SIZE)
+    assert "content-length" in _signed_headers(url)
+
+
+def test_a_capped_read_longer_than_the_cap_is_refused(monkeypatch):
+    """B12: dropping the length check returns the extra byte."""
+    storage = get_storage_service()
+
+    class Body:
+        def read(self, amt=None):
+            return b"x" * (MAX_FILE_SIZE + 1)
+
+        def close(self):
+            return None
+
+    class Client:
+        def head_object(self, **kwargs):
+            return {"ContentLength": MAX_FILE_SIZE}
+
+        def get_object(self, **kwargs):
+            return {"Body": Body()}
+
+    monkeypatch.setattr(storage, "mock_mode", False)
+    monkeypatch.setattr(storage, "s3_client", Client())
+    monkeypatch.setattr(storage, "bucket_name", "invoflow-test")
+    with pytest.raises(StoredObjectTooLarge):
+        storage.get_file("user/over.jpg")
+
+
+def test_mock_read_passes_a_bounded_length(monkeypatch):
+    """B17: read() with no limit pulls the whole object."""
+    storage = get_storage_service()
+    key = f"user_cap/{uuid.uuid4().hex}.bin"
+    storage.save_file_mock(key, b"abc")
+    reads: list = []
+    real_open = Path.open
+
+    def wrapped(self, *args, **kwargs):
+        handle = real_open(self, *args, **kwargs)
+        if not str(self).endswith(key.split("/")[-1]):
+            return handle
+        real_read = handle.read
+
+        def read(amt=-1):
+            reads.append(amt)
+            return real_read(amt)
+
+        handle.read = read
+        return handle
+
+    monkeypatch.setattr(Path, "open", wrapped)
+    assert storage.get_file(key) == b"abc"
+    assert reads
+    assert all(isinstance(amt, int) and 0 <= amt <= MAX_FILE_SIZE + 1 for amt in reads)
+
+
+def test_confirm_rejects_a_prepared_file_over_the_cap(client: TestClient, db: Session, monkeypatch):
+    """B16: without the prepared-size check the re-encoded object is stored."""
+    monkeypatch.setattr(
+        "app.api.documents.prepare_upload",
+        lambda content: b"x" * (MAX_FILE_SIZE + 1),
+    )
+    headers = _headers("prepared")
+    storage = get_storage_service()
+    key = f"{headers['X-Mock-User-Id']}/prepared.jpg"
+    assert client.put(storage.get_upload_url(key, "image/jpeg"), content=_JPEG).status_code == 200
+    response = client.post("/api/documents", headers=headers, json=_confirm_body(key, len(_JPEG)))
+    assert response.status_code == 413, response.text
+    assert db.query(Document).filter(Document.storage_key == key).count() == 0
+    assert storage.get_file(key) is None
+
+
+def test_copy_object_streams_in_chunks(monkeypatch):
+    storage = get_storage_service()
+    payload = b"z" * (64 * 1024 + 10)
+    reads: list = []
+
+    class Body:
+        def __init__(self):
+            self.offset = 0
+
+        def read(self, amt=None):
+            reads.append(amt)
+            if amt is None:
+                amt = len(payload)
+            chunk = payload[self.offset : self.offset + amt]
+            self.offset += len(chunk)
+            return chunk
+
+        def close(self):
+            return None
+
+    class Client:
+        def get_object(self, **kwargs):
+            return {"Body": Body()}
+
+    monkeypatch.setattr(storage, "mock_mode", False)
+    monkeypatch.setattr(storage, "s3_client", Client())
+    monkeypatch.setattr(storage, "bucket_name", "invoflow-test")
+    dest = io.BytesIO()
+    assert storage.copy_object("user/big.bin", dest) is True
+    assert dest.getvalue() == payload
+    assert reads
+    assert all(isinstance(amt, int) and amt <= 64 * 1024 for amt in reads)

@@ -3,15 +3,18 @@ Document API endpoints.
 Handles upload, listing, and management of receipts/invoices.
 """
 
+import hashlib
 import json
+import threading
 from datetime import date, datetime
 from decimal import Decimal
 import logging
 import random
-from typing import Optional, Dict, Any
+from contextlib import contextmanager
+from typing import Optional, Dict, Any, Iterator
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status, Query, Request
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, or_
+from sqlalchemy import desc, or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from app.core.db_errors import retryable_http_error
@@ -77,6 +80,10 @@ from app.services.efatura import (
 )
 
 FILE_SIZE_MISMATCH_DETAIL = "File size does not match the uploaded object"
+HIDDEN_KEY_DETAIL = "A hidden receipt already uses this file"
+
+_confirm_locks_guard = threading.Lock()
+_confirm_locks: dict[tuple[str, str], threading.Lock] = {}
 EFATURA_NOT_IMPORTED = "efatura_not_imported"
 EFATURA_IDENTITY_CONFLICT = "efatura_identity_conflict"
 EDIT_BUSY_DETAIL = (
@@ -683,33 +690,53 @@ def _storage_key_error(storage_key: str, clerk_id: str) -> Optional[HTTPExceptio
     return None
 
 
-def _live_document(db: Session, user_id: str, storage_key: str) -> Optional[Document]:
+def _documents_for_key(db: Session, user_id: str, storage_key: str) -> list[Document]:
     return (
         db.query(Document)
-        .filter(
-            Document.user_id == user_id,
-            Document.storage_key == storage_key,
-            Document.deleted_at.is_(None),
-        )
+        .filter(Document.user_id == user_id, Document.storage_key == storage_key)
         .order_by(Document.created_at.asc())
-        .first()
+        .all()
     )
 
 
-def _reject_stored_size(storage, storage_key: str, actual: int, declared: Optional[int]) -> None:
-    """413 when the object is over the cap, 400 when the client lied about the size."""
-    if file_exceeds_cap(actual):
+def _live_document(db: Session, user_id: str, storage_key: str) -> Optional[Document]:
+    for document in _documents_for_key(db, user_id, storage_key):
+        if document.deleted_at is None:
+            return document
+    return None
+
+
+def _advisory_keys(user_id: str, storage_key: str) -> tuple[int, int]:
+    digest = hashlib.sha256(f"{user_id}\0{storage_key}".encode()).digest()
+    return (
+        int.from_bytes(digest[:4], "big", signed=True),
+        int.from_bytes(digest[4:8], "big", signed=True),
+    )
+
+
+@contextmanager
+def _confirm_lock(db: Session, user_id: str, storage_key: str) -> Iterator[None]:
+    """One confirm at a time for this key, in this process and across Postgres workers."""
+    with _confirm_locks_guard:
+        thread_lock = _confirm_locks.setdefault((user_id, storage_key), threading.Lock())
+    with thread_lock:
+        if db.get_bind().dialect.name == "postgresql":
+            first, second = _advisory_keys(user_id, storage_key)
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(:first, :second)"),
+                {"first": first, "second": second},
+            )
+        yield
+
+
+def _delete_if_unreferenced(db: Session, storage, user_id: str, storage_key: str) -> None:
+    referenced = (
+        db.query(Document.id)
+        .filter(Document.user_id == user_id, Document.storage_key == storage_key)
+        .first()
+    )
+    if referenced is None:
         storage.delete_file(storage_key)
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=file_too_large_detail(),
-        )
-    if declared is not None and declared != actual:
-        storage.delete_file(storage_key)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=FILE_SIZE_MISMATCH_DETAIL,
-        )
 
 
 @router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
@@ -730,102 +757,125 @@ def create_document(
     storage_key = doc_create.storage_key
     key_error = _storage_key_error(storage_key, current_user.user_id)
     declared = doc_create.file_size
-    # Declared size is checked before the key so an oversized claim still answers 413.
-    if declared is not None and file_exceeds_cap(declared):
-        if key_error is None:
-            get_storage_service().delete_file(storage_key)
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=file_too_large_detail(),
-        )
+    # An oversized claim on a key we do not own is still 413, and nothing is deleted.
     if key_error is not None:
+        if declared is not None and file_exceeds_cap(declared):
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=file_too_large_detail(),
+            )
         raise key_error
 
     user = get_or_create_user(db, current_user)
-    existing = _live_document(db, user.id, storage_key)
     storage = get_storage_service()
-    if existing is not None:
-        response.status_code = status.HTTP_200_OK
-        return build_document_response(existing, storage.get_download_url(existing.storage_key), db)
-
-    try:
-        actual = storage.content_length(storage_key)
-    except Exception as exc:
-        logger.exception("Could not check the uploaded file %s", storage_key)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Could not check the uploaded file",
-        ) from exc
-    if actual is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Uploaded file was not found",
-        )
-    _reject_stored_size(storage, storage_key, actual, declared)
-
-    try:
-        stored = storage.get_file(storage_key)
-    except StoredObjectTooLarge:
-        storage.delete_file(storage_key)
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=file_too_large_detail(),
-        )
-    if stored is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Uploaded file was not found",
-        )
-    prepared = prepare_upload(stored)
-    if prepared is None:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=UNSUPPORTED_TYPE_DETAIL,
-        )
-    if file_exceeds_cap(len(prepared)):
-        storage.delete_file(storage_key)
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=file_too_large_detail(),
-        )
-    if prepared != stored:
-        storage.replace_file(storage_key, prepared)
-
-    try:
-        document = Document(
-            user_id=user.id,
-            storage_key=doc_create.storage_key,
-            original_filename=doc_create.original_filename,
-            mime_type=doc_create.mime_type,
-            file_size=len(prepared),
-            status="processing",
-        )
-        db.add(document)
-        db.flush()
-        log_document_create(db, document_id=document.id, user_id=user.id)
-        db.commit()
-        db.refresh(document)
-    except IntegrityError:
-        db.rollback()
-        raced = _live_document(db, user.id, storage_key)
-        if raced is not None:
+    with _confirm_lock(db, user.id, storage_key):
+        live = _live_document(db, user.id, storage_key)
+        if live is not None:
             response.status_code = status.HTTP_200_OK
-            return build_document_response(raced, storage.get_download_url(raced.storage_key), db)
-        logger.exception("Database integrity error creating document")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create document",
-        )
-    except SQLAlchemyError as e:
-        db.rollback()
-        retry = retryable_http_error(e)
-        if retry is not None:
-            raise retry from e
-        logger.error(f"Database error creating document: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create document",
-        )
+            return build_document_response(live, storage.get_download_url(live.storage_key), db)
+        if _documents_for_key(db, user.id, storage_key):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=HIDDEN_KEY_DETAIL,
+            )
+        if declared is not None and file_exceeds_cap(declared):
+            _delete_if_unreferenced(db, storage, user.id, storage_key)
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=file_too_large_detail(),
+            )
+
+        try:
+            actual = storage.content_length(storage_key)
+        except Exception as exc:
+            logger.exception("Could not check the uploaded file %s", storage_key)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Could not check the uploaded file",
+            ) from exc
+        if actual is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Uploaded file was not found",
+            )
+        if file_exceeds_cap(actual):
+            _delete_if_unreferenced(db, storage, user.id, storage_key)
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=file_too_large_detail(),
+            )
+        if declared is not None and declared != actual:
+            _delete_if_unreferenced(db, storage, user.id, storage_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=FILE_SIZE_MISMATCH_DETAIL,
+            )
+
+        try:
+            stored = storage.get_file(storage_key)
+        except StoredObjectTooLarge:
+            _delete_if_unreferenced(db, storage, user.id, storage_key)
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=file_too_large_detail(),
+            )
+        if stored is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Uploaded file was not found",
+            )
+        prepared = prepare_upload(stored)
+        if prepared is None:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=UNSUPPORTED_TYPE_DETAIL,
+            )
+        if file_exceeds_cap(len(prepared)):
+            _delete_if_unreferenced(db, storage, user.id, storage_key)
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=file_too_large_detail(),
+            )
+        if prepared != stored:
+            storage.replace_file(storage_key, prepared)
+
+        try:
+            document = Document(
+                user_id=user.id,
+                storage_key=doc_create.storage_key,
+                original_filename=doc_create.original_filename,
+                mime_type=doc_create.mime_type,
+                file_size=len(prepared),
+                status="processing",
+            )
+            db.add(document)
+            db.flush()
+            log_document_create(db, document_id=document.id, user_id=user.id)
+            db.commit()
+            db.refresh(document)
+        except IntegrityError:
+            db.rollback()
+            raced = _live_document(db, user.id, storage_key)
+            if raced is not None:
+                response.status_code = status.HTTP_200_OK
+                return build_document_response(
+                    raced, storage.get_download_url(raced.storage_key), db
+                )
+            logger.exception("Database integrity error creating document")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create document",
+            )
+        except SQLAlchemyError as e:
+            db.rollback()
+            retry = retryable_http_error(e)
+            if retry is not None:
+                raise retry from e
+            logger.error(f"Database error creating document: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create document",
+            )
 
     # OCR runs after the response; the receipt shows "A processar" until then.
     background_tasks.add_task(read_receipt, session_factory(request), document.id)

@@ -19,7 +19,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from sqlalchemy.orm import Session
 
 from app.models.document import Document
-from app.services.storage import StoredObjectTooLarge, get_storage_service
+from app.services.storage import get_storage_service
 from app.services.categorization import (
     get_expense_category_label,
     get_irs_sector_label,
@@ -112,9 +112,7 @@ class ExportService:
             for doc in documents:
                 if id(doc) not in counted_ids:
                     continue
-                file_content = self._get_file_content(doc.storage_key)
-                if file_content:
-                    zf.writestr(self._receipt_entry(doc), file_content)
+                self._write_receipt(zf, doc)
             
             # Generate and add summary CSV
             csv_content = self._generate_csv(documents, warnings, library)
@@ -142,12 +140,12 @@ class ExportService:
         
         return zip_bytes, filename
     
-    def _get_file_content(self, storage_key: str) -> Optional[bytes]:
-        """Get file content from storage (local files in mock mode, R2 otherwise)."""
-        try:
-            return self.storage.get_file(storage_key)
-        except StoredObjectTooLarge:
-            return None
+    def _write_receipt(self, archive, doc: Document) -> None:
+        """Stream the original into the zip, including one larger than the OCR cap."""
+        if self.storage.content_length(doc.storage_key) is None:
+            return
+        with archive.open(self._receipt_entry(doc), "w") as dest:
+            self.storage.copy_object(doc.storage_key, dest)
     
     def _safe_filename(self, name: str) -> str:
         """Convert string to safe filename."""

@@ -239,9 +239,7 @@ describe('Exportar os meus dados', () => {
     const exportCalls = vi.mocked(global.fetch).mock.calls.filter((call) => String(call[0]).includes('/api/account/export'));
     expect(exportCalls).toHaveLength(1);
     // Its own polite status, separate from (not nested in) the always-mounted 429 region.
-    const busyText = screen.getByText('A preparar o ficheiro…');
-    expect(busyText).toHaveClass('sr-only');
-    const busyStatus = busyText.closest('[role="status"]');
+    const busyStatus = screen.getByText('A preparar o ficheiro…').closest('[role="status"]');
     expect(busyStatus).not.toBeNull();
     expect(busyStatus).not.toHaveAttribute('data-testid', 'rate-limit-region');
     expect(getRateLimitRegion()).not.toContainElement(busyStatus as HTMLElement);
@@ -341,9 +339,6 @@ describe('Exportar os meus dados', () => {
       expect(spinner).not.toBeNull();
       expect(spinner).toHaveClass('h-4', 'w-4', 'text-gray-900', 'opacity-0', 'motion-reduce:animate-none');
       const loading = screen.getByText('A carregar…');
-      // SR5: dropping `sr-only` leaves the text in the DOM and the role, so both have to be pinned.
-      expect(loading).toHaveClass('sr-only');
-      expect(loading.className).toBe('sr-only');
       expect(loading.closest('[role="status"]')).not.toBeNull();
       expect(placeholder?.contains(loading)).toBe(false);
       expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();

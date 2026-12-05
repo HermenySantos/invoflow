@@ -296,6 +296,38 @@ class StorageService:
             raise StoredObjectTooLarge(len(data))
         return data
 
+    def copy_object(self, storage_key: str, dest) -> bool:
+        """Stream the object into dest in chunks. No size cap. False if it is missing."""
+        if self.mock_mode:
+            try:
+                file_path = _validate_storage_key(storage_key, MOCK_STORAGE_DIR)
+            except ValueError:
+                return False
+            if not file_path.is_file():
+                return False
+            with file_path.open("rb") as source:
+                _copy_chunks(source, dest)
+            return True
+        if not self.s3_client:
+            return False
+        from botocore.exceptions import ClientError
+
+        try:
+            obj = self.s3_client.get_object(Bucket=self.bucket_name, Key=storage_key)
+        except ClientError as exc:
+            code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                return False
+            raise
+        body = obj["Body"]
+        try:
+            _copy_chunks(body, dest)
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                close()
+        return True
+
     def get_file_mock(self, storage_key: str) -> Optional[bytes]:
         """Get file from local filesystem in mock mode."""
         if not self.mock_mode:
@@ -424,6 +456,14 @@ class StorageService:
             if code in {"404", "NoSuchKey", "NotFound"}:
                 return False
             raise
+
+
+def _copy_chunks(source, dest, chunk_size: int = 64 * 1024) -> None:
+    while True:
+        chunk = source.read(chunk_size)
+        if not chunk:
+            break
+        dest.write(chunk)
 
 
 _storage_service: Optional[StorageService] = None

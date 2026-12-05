@@ -28,17 +28,25 @@ SessionFactory = Callable[[], Session]
 
 
 async def read_receipt(session_factory: SessionFactory, document_id: str) -> None:
-    """Run OCR for one document and store the result. Never raises."""
-    db = session_factory()
+    """Run OCR for one document and store the result. Never raises.
+
+    The lookup session is closed before the file is read. OCR must not hold a
+    pooled connection for the whole run.
+    """
     try:
-        document = db.get(Document, document_id)
-        if document is None or document.status != "processing":
-            return
-        await _read_into(db, document)
-        db.commit()
+        db = session_factory()
+        try:
+            document = db.get(Document, document_id)
+            if document is None or document.status != "processing":
+                return
+            storage_key = document.storage_key
+            mime_type = document.mime_type
+        finally:
+            db.close()
+        await _read_into(session_factory, document_id, storage_key, mime_type)
     except Exception:
-        db.rollback()
         logger.exception(f"Reading receipt {document_id} failed")
+        db = session_factory()
         try:
             document = db.get(Document, document_id)
             if document is not None and document.status == "processing":
@@ -47,19 +55,43 @@ async def read_receipt(session_factory: SessionFactory, document_id: str) -> Non
                 db.commit()
         except Exception:
             db.rollback()
+        finally:
+            db.close()
+
+
+async def _read_into(
+    session_factory: SessionFactory,
+    document_id: str,
+    storage_key: str,
+    mime_type: str,
+) -> None:
+    ocr = get_ocr_service()
+    file_content = get_storage_service().get_file(storage_key)
+    if not file_content and ocr.backend != "mock":
+        db = session_factory()
+        try:
+            document = db.get(Document, document_id)
+            if document is not None and document.status == "processing":
+                document.status = "failed"
+                document.ocr_raw_response = "File content not available for OCR processing"
+                db.commit()
+        finally:
+            db.close()
+        return
+
+    result = await ocr.process_document(file_content or b"mock_content", mime_type)
+    db = session_factory()
+    try:
+        document = db.get(Document, document_id)
+        if document is None or document.status != "processing":
+            return
+        _apply_read(db, document, file_content, result)
+        db.commit()
     finally:
         db.close()
 
 
-async def _read_into(db: Session, document: Document) -> None:
-    ocr = get_ocr_service()
-    file_content = get_storage_service().get_file(document.storage_key)
-    if not file_content and ocr.backend != "mock":
-        document.status = "failed"
-        document.ocr_raw_response = "File content not available for OCR processing"
-        return
-
-    result = await ocr.process_document(file_content or b"mock_content", document.mime_type)
+def _apply_read(db: Session, document: Document, file_content: bytes | None, result) -> None:
     document.vendor_name = result.vendor_name
     document.vendor_nif = result.vendor_nif
     document.invoice_number = result.invoice_number
