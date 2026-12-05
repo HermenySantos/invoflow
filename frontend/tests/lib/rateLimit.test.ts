@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { api } from '@/lib/api';
-import { RATE_LIMIT_FALLBACK_SECONDS, parseRetryAfter, rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
+import { RATE_LIMIT_FALLBACK_SECONDS, parseRetryAfter, rateLimitWait, statedWaitSeconds, useRetryCountdown } from '@/lib/rateLimit';
 import { rateLimitButton, rateLimitSaveStatus, rateLimitStatus, rateLimitUploadStatus } from '@/lib/rateLimitCopy';
 
 const BARE_RETRY = /Tente (novamente|outra vez)/i;
@@ -23,6 +23,23 @@ const RATE_LIMITED_BODY = (s: number) => ({ detail: BACKEND_DETAIL(s), error: { 
 describe('rateLimitWait', () => {
   it('reads Retry-After first', () => {
     expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(10), retryAfter: 42 })).toBe(42);
+  });
+
+  it('rounds a wait of at least a minute up, so the claim is never shorter than the real wait', () => {
+    expect(statedWaitSeconds(59)).toBe(59);
+    expect(statedWaitSeconds(60)).toBe(60);
+    expect(statedWaitSeconds(61)).toBe(120);
+    expect(statedWaitSeconds(90)).toBe(120);
+    expect(statedWaitSeconds(3505)).toBe(59 * 60);
+    expect(statedWaitSeconds(3601)).toBe(61 * 60);
+    for (const seconds of [1, 42, 59, 60, 61, 90, 119, 120, 3505, 3599, 3600, 3601]) {
+      expect(statedWaitSeconds(seconds)).toBeGreaterThanOrEqual(seconds);
+    }
+    expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(61), retryAfter: 61 })).toBe(120);
+    expect(
+      rateLimitWait({ status: 429, message: 'Demasiados pedidos. Aguarde 2 minutos e tente novamente.', retryAfter: null }),
+    ).toBe(120);
+    expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(61), retryAfter: null })).toBe(120);
   });
 
   it('falls back to "Aguarde N s" in the detail', () => {

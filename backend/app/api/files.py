@@ -77,16 +77,13 @@ async def mock_upload(
     db: Session = Depends(get_db),
 ):
     """
-    Handle mock file uploads.
-    This endpoint simulates R2 presigned URL uploads for development.
+    Store one uploaded object.
+
+    Mock mode writes the local folder. R2 mode writes the bucket. Either way
+    the account-deleted check runs first, so a URL issued before an erase
+    cannot leave an object under that prefix.
     """
     storage = get_storage_service()
-    
-    if not storage.mock_mode:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Mock upload only available in mock mode",
-        )
 
     owner = storage_key.split("/", 1)[0]
     if account_was_deleted(db, owner):
@@ -131,7 +128,7 @@ async def mock_upload(
     
     # Save to mock storage (storage key is validated inside this function)
     try:
-        storage.save_file_mock(storage_key, content)
+        storage.write_upload(storage_key, content)
     except FileExistsError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

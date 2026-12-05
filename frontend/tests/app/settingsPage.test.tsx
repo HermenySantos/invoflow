@@ -308,6 +308,80 @@ describe('Exportar os meus dados', () => {
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
   });
 
+  it('shows a spinner in the sign-out slot, marked busy, while the account check is pending', async () => {
+    vi.mocked(global.fetch).mockReturnValue(new Promise(() => {}));
+    signInDemo();
+    renderSettings();
+
+    expect(await screen.findByText('ana@empresa.pt')).toBeInTheDocument();
+    const account = document.getElementById('account-heading')?.closest('section');
+    expect(account).toHaveAttribute('aria-busy', 'true');
+    const placeholder = document.querySelector('div.mt-4.h-11');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder).toHaveAttribute('aria-hidden', 'true');
+    expect(placeholder?.querySelector('.animate-spin')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+  });
+
+  it('shows the normal page when the account check does not answer, and a late 410 does not replace it', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish: (response: Response) => void = () => {};
+      vi.mocked(global.fetch).mockReturnValue(
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      signInDemo();
+      renderSettings();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText('ana@empresa.pt')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
+      expect(document.getElementById('account-heading')?.closest('section')).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () => {
+        vi.advanceTimersByTime(7999);
+      });
+      expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
+
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Exportar os meus dados' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Eliminar conta' })).toBeInTheDocument();
+      expect(screen.queryByText('A sua conta foi eliminada.')).not.toBeInTheDocument();
+      expect(document.getElementById('account-heading')?.closest('section')).not.toHaveAttribute('aria-busy');
+
+      await act(async () => {
+        finish(new Response('{}', { status: 410 }));
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('button', { name: 'Exportar os meus dados' })).toBeInTheDocument();
+      expect(screen.queryByText('A sua conta foi eliminada.')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not move focus when the account check returns 410, and the sign-out slot collapses', async () => {
+    vi.mocked(global.fetch).mockResolvedValue(new Response('{}', { status: 410 }));
+    signInDemo();
+    renderSettings();
+
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(document.activeElement).not.toBe(signOut);
+    expect(document.activeElement).toBe(document.body);
+    expect(document.querySelector('div.mt-4.h-11')).toBeNull();
+  });
+
   it('shows the normal page when the account check fails', async () => {
     vi.mocked(global.fetch).mockRejectedValue(new Error('offline'));
     signInDemo();
@@ -348,6 +422,83 @@ describe('Exportar os meus dados', () => {
     expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
+    expect(document.querySelector('div.mt-4.h-11')).toBeNull();
+  });
+
+  it('leaves focus where the user moved it when the export returns 410', async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    signInDemo();
+    renderSettings();
+
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    const feedback = screen.getByRole('link', { name: 'Enviar comentários' });
+    fireEvent.click(exportButton);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    feedback.focus();
+    expect(document.activeElement).toBe(feedback);
+
+    await act(async () => {
+      finish(new Response('{}', { status: 410 }));
+      await Promise.resolve();
+    });
+    await screen.findByRole('alert');
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(document.activeElement).toBe(feedback);
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Terminar sessão' }));
+  });
+
+  it('moves focus to Terminar sessão when the export returns 410 and focus is still on the page body', async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    signInDemo();
+    renderSettings();
+
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    exportButton.focus();
+    fireEvent.click(exportButton);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    exportButton.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      finish(new Response('{}', { status: 410 }));
+      await Promise.resolve();
+    });
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
   });
 
   it('shows an error toast when the export fails, and clears it on Fechar', async () => {

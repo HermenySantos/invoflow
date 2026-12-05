@@ -292,4 +292,28 @@ describe('receipt page gate 7', () => {
     expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument();
     expect(updateDocument).not.toHaveBeenCalled();
   });
+
+  it('hides Está correto after it confirms the receipt', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(
+      receipt({ document_type: 'FT', invoice_number: 'FT A/1', status: 'needs_review' }),
+    );
+    updateDocument.mockResolvedValue(
+      receipt({ document_type: 'FT', invoice_number: 'FT A/1', status: 'ready' }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Está correto' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole('button', { name: 'Editar dados' })).toBeInTheDocument();
+  });
+
+  it('does not offer Está correto when the receipt is already confirmed', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(
+      receipt({ document_type: 'FT', invoice_number: 'FT A/1', status: 'ready' }),
+    );
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Editar dados' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument();
+  });
 });

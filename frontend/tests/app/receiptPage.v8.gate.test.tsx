@@ -99,7 +99,6 @@ describe('receipt page gate 8', () => {
     async (code, number) => {
       vi.mocked(api.getDocument).mockResolvedValue(
         receipt({
-          status: 'ready',
           document_type: code,
           invoice_number: number,
           at_document_type: code,
@@ -218,7 +217,6 @@ describe('receipt page gate 8', () => {
   it('still blocks a legacy mismatch that did not come from AT', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(
       receipt({
-        status: 'ready',
         document_type: 'NC',
         invoice_number: 'FT A/12',
         at_document_type: null,

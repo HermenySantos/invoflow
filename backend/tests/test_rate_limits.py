@@ -16,6 +16,17 @@ from tests.test_jwt_validation import clerk, token  # noqa: F401  (clerk is a fi
 LIMIT = 3
 
 
+def _stated_seconds(message: str) -> int:
+    import re
+
+    minutes = re.search(r"Aguarde (\d+) minutos?", message)
+    if minutes:
+        return int(minutes.group(1)) * 60
+    seconds = re.search(r"Aguarde (\d+) segundos?", message)
+    assert seconds, message
+    return int(seconds.group(1))
+
+
 def test_a_whole_minute_wait_is_written_in_minutes():
     from app.core.rate_limit import rate_limit_message
 
@@ -23,6 +34,20 @@ def test_a_whole_minute_wait_is_written_in_minutes():
     assert rate_limit_message(3600) == "Demasiados pedidos. Aguarde 60 minutos e tente novamente."
     assert rate_limit_message(1) == "Demasiados pedidos. Aguarde 1 segundo e tente novamente."
     assert rate_limit_message(42) == "Demasiados pedidos. Aguarde 42 segundos e tente novamente."
+
+
+def test_a_wait_rounds_up_so_the_text_is_never_shorter_than_the_real_wait():
+    from app.core.rate_limit import rate_limit_message
+
+    assert rate_limit_message(61) == "Demasiados pedidos. Aguarde 2 minutos e tente novamente."
+    assert rate_limit_message(119) == "Demasiados pedidos. Aguarde 2 minutos e tente novamente."
+    assert rate_limit_message(120) == "Demasiados pedidos. Aguarde 2 minutos e tente novamente."
+    assert rate_limit_message(3505) == "Demasiados pedidos. Aguarde 59 minutos e tente novamente."
+    assert rate_limit_message(3599) == "Demasiados pedidos. Aguarde 60 minutos e tente novamente."
+    assert rate_limit_message(3601) == "Demasiados pedidos. Aguarde 61 minutos e tente novamente."
+    assert rate_limit_message(59) == "Demasiados pedidos. Aguarde 59 segundos e tente novamente."
+    for seconds in (1, 42, 59, 60, 61, 90, 119, 120, 3505, 3599, 3600, 3601, 7200):
+        assert _stated_seconds(rate_limit_message(seconds)) >= seconds
 
 
 @pytest.fixture

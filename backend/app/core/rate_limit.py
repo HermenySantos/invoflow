@@ -15,9 +15,13 @@ from app.core.config import get_settings
 settings = get_settings()
 
 def rate_limit_message(seconds: int) -> str:
-    """Whole minutes when the wait is at least a minute. Shorter waits stay in seconds."""
-    if seconds >= 60 and seconds % 60 == 0:
-        minutes = seconds // 60
+    """Whole minutes from one minute up, rounded up.
+
+    61 seconds is "2 minutos", never "1 minuto": the text is never a shorter wait
+    than `seconds`. Under a minute the text stays in seconds, which matches exactly.
+    """
+    if seconds >= 60:
+        minutes = math.ceil(seconds / 60)
         unit = "minuto" if minutes == 1 else "minutos"
         return f"Demasiados pedidos. Aguarde {minutes} {unit} e tente novamente."
     unit = "segundo" if seconds == 1 else "segundos"

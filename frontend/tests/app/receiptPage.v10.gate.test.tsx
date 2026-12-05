@@ -97,7 +97,8 @@ describe('receipt page gate 10', () => {
       }),
     );
     renderPage();
-    await screen.findByRole('button', { name: 'Está correto' });
+    expect(await screen.findByRole('button', { name: 'Editar dados' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     fireEvent.change(screen.getByLabelText('Tipo de documento'), { target: { value: 'NC' } });
     const save = screen.getByRole('button', { name: 'Guardar e confirmar' });

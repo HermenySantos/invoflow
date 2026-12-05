@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Clock, Download, Loader2, X } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -15,6 +15,14 @@ import { rateLimitStatus } from '@/lib/rateLimitCopy';
 import { RateLimitButtonText } from '@/components/RateLimitButtonText';
 
 const EXPORT_FAILED = 'Não foi possível exportar os seus dados. Tente novamente.';
+
+/** A hung account check gives up and shows the normal page, the same as a failed check. */
+const ACCOUNT_STATUS_TIMEOUT_MS = 8000;
+
+function focusIsExportOrBody(active: Element | null, exportButton: HTMLElement | null): boolean {
+  if (active == null || active === document.body || active === document.documentElement) return true;
+  return exportButton != null && active === exportButton;
+}
 
 /** On unless NEXT_PUBLIC_ACCOUNT_EXPORT=0, which matches a backend with ACCOUNT_EXPORT_ENABLED=false. */
 const accountExportEnabled = () => process.env.NEXT_PUBLIC_ACCOUNT_EXPORT !== '0';
@@ -46,23 +54,30 @@ function SettingsContent() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [accountStatus, setAccountStatus] = useState<'pending' | 'active' | 'deleted'>('pending');
   const [focusDeletedSignOut, setFocusDeletedSignOut] = useState(false);
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
   const exportWait = useRetryCountdown();
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
 
   useEffect(() => {
-    let cancelled = false;
+    let settled = false;
+    const apply = (next: 'active' | 'deleted') => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      setAccountStatus((status) => (next === 'deleted' ? 'deleted' : status === 'deleted' ? status : 'active'));
+    };
+    const timer = window.setTimeout(() => apply('active'), ACCOUNT_STATUS_TIMEOUT_MS);
     api.getDocuments({ page_size: 1 }).then(
-      () => {
-        if (!cancelled) setAccountStatus((status) => (status === 'pending' ? 'active' : status));
-      },
+      () => apply('active'),
       (err) => {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
-        if (!cancelled) setAccountStatus((status) => (status === 'deleted' ? status : gone ? 'deleted' : 'active'));
+        apply(gone ? 'deleted' : 'active');
       },
     );
     return () => {
-      cancelled = true;
+      settled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -83,7 +98,7 @@ function SettingsContent() {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
         if (gone) {
           setAccountStatus('deleted');
-          setFocusDeletedSignOut(true);
+          setFocusDeletedSignOut(focusIsExportOrBody(document.activeElement, exportButtonRef.current));
           setExportError(null);
         } else {
           setExportError(EXPORT_FAILED);
@@ -96,7 +111,7 @@ function SettingsContent() {
 
   return (
     <div className="space-y-8 px-4 pt-6 md:px-0">
-      <section aria-labelledby="account-heading">
+      <section aria-labelledby="account-heading" aria-busy={accountStatus === 'pending' || undefined}>
         <h2 id="account-heading" className="sr-only">
           Conta
         </h2>
@@ -114,7 +129,9 @@ function SettingsContent() {
         </dl>
 
         {accountStatus === 'pending' ? (
-          <div aria-hidden="true" className="mt-4 h-11" />
+          <div aria-hidden="true" className="mt-4 flex h-11 items-center">
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--ff-text-muted)]" />
+          </div>
         ) : !accountDeleted ? (
           <button
             type="button"
@@ -141,6 +158,7 @@ function SettingsContent() {
         {exportEnabled ? (
           <>
             <button
+              ref={exportButtonRef}
               type="button"
               {...softDisabled(exporting || exportWait.seconds !== null)}
               onClick={exportData}
