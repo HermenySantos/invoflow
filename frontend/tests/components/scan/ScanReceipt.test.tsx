@@ -33,7 +33,8 @@ describe('ScanReceipt upload errors', () => {
   it('shows the server format message instead of the generic failure', async () => {
     vi.mocked(api.uploadFile).mockRejectedValue({ message: FORMAT_MESSAGE, status: 415 });
     chooseFile();
-    expect(await screen.findByText(FORMAT_MESSAGE)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(FORMAT_MESSAGE);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
   });
 
@@ -52,15 +53,18 @@ describe('ScanReceipt upload errors', () => {
       target: { files: [new File([new Uint8Array([1, 2, 3])], 'nota.heic', { type: 'image/heic' })] },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
-    expect(await screen.findByText(ACCOUNT_DELETED_TEXT)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Carregar' })).toBeDisabled();
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
   });
 
   it('keeps the generic message when the upload fails for another reason', async () => {
     vi.mocked(api.uploadFile).mockRejectedValue(new Error('Failed to upload file'));
     chooseFile();
-    expect(await screen.findByText('O carregamento falhou. Tente outra vez.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('O carregamento falhou. Tente outra vez.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 });
 

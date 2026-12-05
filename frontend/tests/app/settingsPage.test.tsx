@@ -243,6 +243,21 @@ describe('Exportar os meus dados', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('says the account was deleted when the export is refused', async () => {
+    vi.mocked(global.fetch).mockResolvedValue(new Response('{}', { status: 410 }));
+    signInDemo();
+    renderSettings();
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Exportar os meus dados' }));
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('A sua conta foi eliminada.');
+    expect(alert).not.toHaveTextContent('Tente novamente');
+  });
+
   it('shows an error toast when the export fails, and clears it on Fechar', async () => {
     vi.mocked(global.fetch).mockResolvedValue(new Response('{}', { status: 500 }));
     signInDemo();

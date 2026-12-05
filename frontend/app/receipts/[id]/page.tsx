@@ -666,14 +666,18 @@ export default function ReceiptDetailPage() {
             <ArrowLeft className="w-5 h-5 text-gray-600" />
           </Link>
           <h1 className="text-lg font-semibold text-gray-900">Recibo</h1>
-          <button
-            onClick={handleDeleteClick}
-            disabled={isDeleting}
-            aria-label="Remover recibo"
-            className="p-3 -mr-3 text-danger-500 touch-manipulation disabled:opacity-50"
-          >
-            {isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trash2 className="w-5 h-5" />}
-          </button>
+          {document ? (
+            <button
+              onClick={handleDeleteClick}
+              disabled={isDeleting}
+              aria-label="Remover recibo"
+              className="p-3 -mr-3 text-danger-500 touch-manipulation disabled:opacity-50"
+            >
+              {isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trash2 className="w-5 h-5" />}
+            </button>
+          ) : (
+            <span className="w-11" aria-hidden="true" />
+          )}
         </div>
       </header>
 
@@ -717,7 +721,7 @@ export default function ReceiptDetailPage() {
             </div>
           </div>
         ) : error && !document ? (
-          <div className="card p-6 text-center">
+          <div className="card p-6 text-center" role="alert">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
             <p className="text-gray-600 mb-4">{error}</p>
             {error === ACCOUNT_DELETED_TEXT ? (
@@ -1252,7 +1256,7 @@ export default function ReceiptDetailPage() {
 
           </>
         ) : (
-          <div className="card p-6 text-center">
+          <div className="card p-6 text-center" role="alert">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
             <p className="text-gray-600 mb-4">{error || 'Não foi possível carregar o recibo.'}</p>
             {error === ACCOUNT_DELETED_TEXT ? (

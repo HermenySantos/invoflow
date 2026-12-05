@@ -231,9 +231,12 @@ describe('receipt page gate 7', () => {
   it('offers to end the session when the account was deleted', async () => {
     vi.mocked(api.getDocument).mockRejectedValue({ status: 410, message: 'gone' });
     renderPage();
-    expect(await screen.findByText('A sua conta foi eliminada.')).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('A sua conta foi eliminada.');
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tentar de novo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remover recibo' })).not.toBeInTheDocument();
   });
 
   it('drops the previous receipt when the next fetch fails', async () => {
@@ -254,7 +257,10 @@ describe('receipt page gate 7', () => {
     getUseParamsMock().mockReturnValue({ id: 'doc-b' });
     view.rerender(pageTree());
 
-    expect(await screen.findByText('Não foi possível carregar o recibo.')).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('Não foi possível carregar o recibo.');
+    expect(screen.queryByRole('button', { name: 'Remover recibo' })).not.toBeInTheDocument();
     expect(screen.queryByText('Loja A')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument();
     expect(updateDocument).not.toHaveBeenCalled();

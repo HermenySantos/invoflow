@@ -37,8 +37,29 @@ describe('summary when the account is gone', () => {
         <SummaryPage />
       </AuthProvider>,
     );
-    expect(await screen.findByText(ACCOUNT_DELETED_TEXT)).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+  });
+
+  it('shows one alert when the summary cannot be loaded', async () => {
+    vi.mocked(api.getSummary).mockRejectedValue(new Error('nope'));
+    vi.mocked(api.getDocuments).mockResolvedValue({
+      documents: [],
+      total: 1,
+      page: 1,
+      page_size: 1,
+      has_more: false,
+    });
+    render(
+      <AuthProvider>
+        <SummaryPage />
+      </AuthProvider>,
+    );
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('Não foi possível carregar o resumo.');
   });
 });

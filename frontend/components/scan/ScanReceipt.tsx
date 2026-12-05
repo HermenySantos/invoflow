@@ -183,7 +183,7 @@ export function ScanReceipt() {
             </div>
 
             {error && (
-              <div className="card p-3 bg-red-50 border-red-200">
+              <div className="card p-3 bg-red-50 border-red-200" role="alert">
                 <p className="text-sm text-red-700">{error}</p>
                 {error === ACCOUNT_DELETED_TEXT ? <SignOutSessionButton /> : null}
               </div>
@@ -223,6 +223,7 @@ export function ScanReceipt() {
                 </button>
                 <button
                   ref={uploadButtonRef}
+                  disabled={error === ACCOUNT_DELETED_TEXT}
                   {...softDisabled(state === 'uploading' || uploadWait.seconds !== null)}
                   onClick={handleUpload}
                   aria-describedby={state === 'preview' ? 'upload-ready-hint' : undefined}

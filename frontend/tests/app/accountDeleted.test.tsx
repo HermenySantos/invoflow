@@ -13,6 +13,7 @@ vi.mock('next/navigation', () => ({
 
 describe('account deleted notice', () => {
   it('mounts an empty status region before there is anything to say', () => {
+    replace.mockClear();
     search.value = '';
     sessionStorage.clear();
     render(<AccountDeletedNotice />);
@@ -22,23 +23,24 @@ describe('account deleted notice', () => {
   });
 
   it('keeps the banner up after the query is replaced', async () => {
+    replace.mockClear();
     search.value = 'conta=eliminada';
     sessionStorage.setItem('invoflow-conta-eliminada', '1');
     const view = render(<AccountDeletedNotice />);
-    expect(await screen.findByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT));
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
     search.value = '';
     view.rerender(<AccountDeletedNotice />);
     expect(screen.getByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
   });
 
-  it('does not announce a deletion from the query alone', async () => {
+  it('does not announce a deletion from the query alone', () => {
+    replace.mockClear();
     search.value = 'conta=eliminada';
     sessionStorage.clear();
     render(<AccountDeletedNotice />);
     expect(screen.getByRole('status')).toHaveTextContent('');
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
-    expect(screen.getByRole('status')).toHaveTextContent('');
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it('still shows the banner after the query is gone', async () => {

@@ -27,7 +27,9 @@ describe('receipts list when the account is gone', () => {
         <ReceiptsPage />
       </AuthProvider>,
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     expect(screen.queryByRole('button', { name: 'Tentar de novo' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tentar carregar de novo' })).not.toBeInTheDocument();
     screen.getByRole('button', { name: 'Terminar sessão' }).click();

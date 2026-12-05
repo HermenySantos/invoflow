@@ -7,6 +7,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { SignOutConfirm } from '@/components/settings/SignOutConfirm';
 import { DeleteAccountSheet } from '@/components/settings/DeleteAccountSheet';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
+import { ACCOUNT_DELETED_TEXT } from '@/app/AccountDeletedNotice';
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
@@ -58,7 +59,8 @@ function SettingsContent() {
       if (wait !== null) {
         exportWait.start(wait, rateLimitStatus(wait));
       } else {
-        setExportError(EXPORT_FAILED);
+        const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+        setExportError(gone ? ACCOUNT_DELETED_TEXT : EXPORT_FAILED);
       }
     } finally {
       setExporting(false);
