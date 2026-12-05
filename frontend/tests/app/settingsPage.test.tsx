@@ -341,7 +341,9 @@ describe('Exportar os meus dados', () => {
       expect(spinner).not.toBeNull();
       expect(spinner).toHaveClass('h-4', 'w-4', 'text-gray-900', 'opacity-0', 'motion-reduce:animate-none');
       const loading = screen.getByText('A carregar…');
+      // SR5: dropping `sr-only` leaves the text in the DOM and the role, so both have to be pinned.
       expect(loading).toHaveClass('sr-only');
+      expect(loading.className).toBe('sr-only');
       expect(loading.closest('[role="status"]')).not.toBeNull();
       expect(placeholder?.contains(loading)).toBe(false);
       expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
@@ -652,19 +654,28 @@ describe('Exportar os meus dados', () => {
     });
   });
 
-  it('moves focus to Terminar sessão when an export 410 arrives in the data section', async () => {
-    await finishExport410(() => {
+  it('moves focus from the data section when an export 410 arrives off the export button (FL3)', async () => {
+    await finishExport410((exportButton) => {
       const description = document.getElementById('export-description');
+      const data = document.getElementById('data-heading')?.closest('section');
       expect(description).not.toBeNull();
+      expect(data?.contains(description!)).toBe(true);
+      // Not inside Exportar, so the export-button check cannot move this focus.
+      expect(exportButton.contains(description!)).toBe(false);
       description!.tabIndex = -1;
       description!.focus();
       expect(document.activeElement).toBe(description);
     });
   });
 
-  it('moves focus to Terminar sessão when an export 410 arrives on the account sign-out button', async () => {
-    await finishExport410(() => {
+  it('moves focus from the account sign-out button when an export 410 arrives (FL4)', async () => {
+    await finishExport410((exportButton) => {
       const accountSignOut = screen.getByRole('button', { name: 'Terminar sessão' });
+      const account = document.getElementById('account-heading')?.closest('section');
+      const data = document.getElementById('data-heading')?.closest('section');
+      expect(account?.contains(accountSignOut)).toBe(true);
+      expect(data?.contains(accountSignOut)).toBe(false);
+      expect(exportButton.contains(accountSignOut)).toBe(false);
       accountSignOut.focus();
       expect(document.activeElement).toBe(accountSignOut);
     });

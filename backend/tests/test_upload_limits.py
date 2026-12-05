@@ -86,6 +86,15 @@ def test_upload_url_rejects_a_declared_size_over_the_cap(client: TestClient):
     assert response.json()["detail"] == "File size exceeds maximum allowed size of 10MB"
 
 
+def test_upload_url_schema_defaults_to_five_minutes():
+    """T4: the field default is 300. The route always passes expires_in, so this is the only check."""
+    from app.schemas.document import UploadUrlResponse
+
+    issued = UploadUrlResponse(upload_url="https://example.test/put", storage_key="user/a.jpg")
+    assert issued.expires_in == 300
+    assert UploadUrlResponse.model_fields["expires_in"].default == 300
+
+
 def test_presign_signs_content_length(client: TestClient, r2):
     storage, _s3 = r2
     headers = _headers("presign")
@@ -95,7 +104,10 @@ def test_presign_signs_content_length(client: TestClient, r2):
         json={"filename": "recibo.jpg", "content_type": "image/jpeg", "file_size": 1000},
     )
     assert issued.status_code == 200, issued.text
-    assert "content-length" in _signed_headers(issued.json()["upload_url"])
+    signed = _signed_headers(issued.json()["upload_url"])
+    # T7: dropping ContentType leaves content-type out of X-Amz-SignedHeaders.
+    assert "content-length" in signed
+    assert "content-type" in signed
 
     key = f"{headers['X-Mock-User-Id']}/same.jpg"
     first = second = ""
@@ -105,11 +117,60 @@ def test_presign_signs_content_length(client: TestClient, r2):
         if _signature(first)[0] == _signature(second)[0]:
             break
     assert "content-length" in _signed_headers(first)
+    assert "content-type" in _signed_headers(first)
     assert "content-length" in _signed_headers(second)
+    assert "content-type" in _signed_headers(second)
     assert _signature(first)[0] == _signature(second)[0]
     assert _signature(first)[1] != _signature(second)[1]
     with pytest.raises(ValueError):
         storage.get_upload_url(key, "image/jpeg")
+
+    jpeg = storage.get_upload_url(key, "image/jpeg", content_length=1000)
+    pdf = storage.get_upload_url(key, "application/pdf", content_length=1000)
+    if _signature(jpeg)[0] == _signature(pdf)[0]:
+        assert _signature(jpeg)[1] != _signature(pdf)[1]
+
+
+def test_a_different_body_length_does_not_match_the_presigned_signature(r2):
+    """R2 recomputes the signature from the Content-Length it receives. A different length does not match."""
+    from datetime import datetime
+    from botocore.auth import S3SigV4QueryAuth
+    from botocore.awsrequest import AWSRequest
+    import botocore.auth as auth
+
+    storage, s3 = r2
+    url = storage.get_upload_url("user/a.jpg", "image/jpeg", content_length=4)
+    query = parse_qs(urlparse(url).query)
+    frozen = datetime.strptime(query["X-Amz-Date"][0], "%Y%m%dT%H%M%SZ")
+    real_datetime = auth.datetime
+
+    class _Frozen:
+        @staticmethod
+        def utcnow():
+            return frozen
+
+    class _DatetimeModule:
+        datetime = _Frozen
+
+    auth.datetime = _DatetimeModule
+    try:
+        creds = s3._request_signer._credentials.get_frozen_credentials()
+        parts = urlparse(url)
+
+        def resign(content_length: int) -> str:
+            request = AWSRequest(
+                method="PUT",
+                url=f"{parts.scheme}://{parts.netloc}{parts.path}",
+                headers={"Content-Type": "image/jpeg", "Content-Length": str(content_length)},
+            )
+            S3SigV4QueryAuth(creds, "s3", "us-east-1", expires=300).add_auth(request)
+            return parse_qs(urlparse(request.url).query)["X-Amz-Signature"][0]
+
+        signed = query["X-Amz-Signature"][0]
+        assert resign(4) == signed
+        assert resign(5) != signed
+    finally:
+        auth.datetime = real_datetime
 
 
 def test_confirm_rejects_and_deletes_an_oversized_object(client: TestClient, db: Session, r2, monkeypatch):
