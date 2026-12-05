@@ -34,6 +34,15 @@ NIF_LABELED = re.compile(
     re.IGNORECASE,
 )
 CUSTOMER_LABEL = re.compile(r"cliente|adquirente|consumidor|customer", re.IGNORECASE)
+# A section heading, not "Contribuinte 500829993" (that line is the issuer).
+_BUYER_HEADER = re.compile(
+    r"(?i)^(?:dados\s+do\s+cliente|cliente|adquirente|consumidor|customer)\b|"
+    r"\bnif\s+do\s+cliente\b|"
+    r"\bcontribuinte\s+cliente\b|"
+    r"^contribuinte\s*:?\s*$"
+)
+_SELLER_HEADER = re.compile(r"(?i)^(?:fornecedor|emitente|vendedor)\b")
+_SELLER_WORD = re.compile(r"(?i)\b(?:fornecedor|emitente|vendedor)\b")
 NIF_BARE = re.compile(r"\b(?:PT)?(\d{9})\b")
 DATE_DMY = re.compile(
     r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\b"
@@ -288,13 +297,13 @@ def _normalise_separators(number: str) -> str:
 def extract_portuguese_nif(text: str) -> Optional[str]:
     if not text:
         return None
-    customer_nifs: set[str] = set()
+    customer_nifs = _buyer_block_nifs(text)
     vendor_nif: Optional[str] = None
     for labeled in NIF_LABELED.finditer(text):
         digits = re.sub(r"\D", "", labeled.group(1))
         if not _looks_like_nif(digits):
             continue
-        if _is_customer_label(text, labeled.start()):
+        if digits in customer_nifs or _is_customer_label(text, labeled.start()):
             customer_nifs.add(digits)
         elif vendor_nif is None:
             vendor_nif = digits
@@ -307,6 +316,46 @@ def extract_portuguese_nif(text: str) -> Optional[str]:
         if _looks_like_nif(digits):
             return digits
     return None
+
+
+def _buyer_block_nifs(text: str) -> set[str]:
+    """NIFs that follow a buyer heading, until that block's own NIF is taken.
+
+    A plain "NIF:" a few lines under Cliente, Adquirente, Contribuinte or
+    "NIF do cliente" is the customer's, even when it is printed before the
+    issuer's NIF. The block ends at that NIF or at a seller heading.
+    """
+    customer: set[str] = set()
+    in_block = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if _SELLER_HEADER.match(line):
+            in_block = False
+            continue
+        if _BUYER_HEADER.search(line) and not _SELLER_HEADER.search(line):
+            in_block = True
+        if not in_block:
+            continue
+        found: list[str] = []
+        for labeled in NIF_LABELED.finditer(line):
+            digits = re.sub(r"\D", "", labeled.group(1))
+            if _looks_like_nif(digits) and not _is_seller_clause(line, labeled.start()):
+                found.append(digits)
+        if not found:
+            for match in NIF_BARE.finditer(line):
+                digits = match.group(1)
+                if _looks_like_nif(digits) and not _is_seller_clause(line, match.start()):
+                    found.append(digits)
+                    break
+        if found:
+            customer.update(found)
+            in_block = False
+    return customer
+
+
+def _is_seller_clause(line: str, start: int) -> bool:
+    before = re.split(r"[/|;]", line[:start])[-1]
+    return bool(_SELLER_WORD.search(before))
 
 
 def _is_customer_label(text: str, start: int) -> bool:

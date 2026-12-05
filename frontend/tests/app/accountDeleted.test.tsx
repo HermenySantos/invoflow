@@ -24,7 +24,8 @@ describe('account deleted notice', () => {
   it('says the account was deleted and drops the query', async () => {
     search.value = 'conta=eliminada';
     render(<AccountDeletedNotice />);
-    expect(await screen.findByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(screen.getByRole('status')).toHaveTextContent('');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT));
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
   });
 
@@ -32,7 +33,8 @@ describe('account deleted notice', () => {
     search.value = '';
     sessionStorage.setItem('invoflow-conta-eliminada', '1');
     render(<AccountDeletedNotice />);
-    expect(await screen.findByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(screen.getByRole('status')).toHaveTextContent('');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT));
     expect(sessionStorage.getItem('invoflow-conta-eliminada')).toBeNull();
   });
 });

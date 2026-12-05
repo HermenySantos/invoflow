@@ -264,6 +264,14 @@ def test_customer_nif_on_the_same_words_is_not_the_issuer():
     assert extract_portuguese_nif("Contribuinte cliente 123456789\nNIF: 123456002") == "123456002"
 
 
+def test_plain_nif_in_a_buyer_block_is_not_the_issuer():
+    assert extract_portuguese_nif("Cliente\nMaria Sousa\nNIF:\n123456789\n\nCafe Exemplo Lda\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Adquirente\nNIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("NIF do cliente\n123456789\nFornecedor\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Contribuinte\nNIF: 123456789\nEmitente\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Contribuinte 500829993") == "500829993"
+
+
 def test_vendor_nif_preferred_over_customer_nif():
     text = "Cliente NIF 123456789 / Fornecedor NIF 123456002"
     assert extract_portuguese_nif(text) == "123456002"

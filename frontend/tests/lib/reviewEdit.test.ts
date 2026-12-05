@@ -79,9 +79,10 @@ describe('documentTypeLabel', () => {
 });
 
 describe('confirmTypeForReview', () => {
-  it('preselects a suggested type and leaves a missing suggestion unclassified', () => {
-    expect(confirmTypeForReview({ document_type: 'unclassified', suggested_type: 'FS' })).toBe('FS');
-    expect(confirmTypeForReview({ document_type: null, suggested_type: 'FT' })).toBe('FT');
+  it('starts on Por classificar and does not preselect a suggestion', () => {
+    expect(confirmTypeForReview({ document_type: 'unclassified', suggested_type: 'FS' })).toBe('unclassified');
+    expect(confirmTypeForReview({ document_type: null, suggested_type: 'FT' })).toBe('unclassified');
+    expect(confirmTypeForReview({ document_type: 'unclassified', suggested_type: 'NC' })).toBe('unclassified');
     expect(confirmTypeForReview({ document_type: 'unclassified', suggested_type: null })).toBe('unclassified');
     expect(confirmTypeForReview({ document_type: 'NC', suggested_type: 'FT' })).toBe('NC');
   });

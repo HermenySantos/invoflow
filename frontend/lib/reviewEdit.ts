@@ -229,16 +229,19 @@ export function linkedRetypeBlocked(
   return !!linkedPair.document_type && chosenType !== linkedPair.document_type;
 }
 
+/** Shown while a suggestion is the next option and nothing is chosen yet. */
+export const SUGGESTED_TYPE_HINT =
+  'Sugerido a partir do documento. Escolha-o na lista para confirmar.';
+
 /**
- * Confirmation control. A concrete suggestion is preselected so the person
- * only confirms. The edit form stays on Por classificar (initialReviewEdit).
+ * Confirmation control. It starts on Por classificar. A suggestion is the
+ * next option, never the selected value, including a credit note.
  */
 export function confirmTypeForReview(document: {
   document_type?: string | null;
   suggested_type?: string | null;
 }): string {
   if (isConcreteDocumentType(document.document_type)) return document.document_type!;
-  if (isConcreteDocumentType(document.suggested_type)) return document.suggested_type!;
   return 'unclassified';
 }
 

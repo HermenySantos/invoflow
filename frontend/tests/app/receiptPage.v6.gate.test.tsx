@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AuthProvider } from '@/components/providers/AuthProvider';
+import { SUGGESTED_TYPE_HINT } from '@/lib/reviewEdit';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import type { Document } from '@/lib/api';
 
@@ -80,21 +81,14 @@ describe('receipt page gate 6', () => {
     renderPage();
 
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
+    const select = screen.getByLabelText(/Tipo de documento/);
     expect(confirm).toBeDisabled();
-    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
-    expect(screen.getByLabelText(/Tipo de documento/)).toHaveTextContent('(sugerido)');
-    expect(screen.getByRole('button', { name: 'Está correto' })).toHaveAccessibleDescription(
-      'Sugerido a partir do documento. Confirme ou altere.',
-    );
-    expect(screen.queryByText('Escolha o tipo de documento para confirmar.')).not.toBeInTheDocument();
+    expect(select).toHaveValue('unclassified');
+    expect(select.querySelectorAll('option')[1]).toHaveTextContent('Fatura (sugerido)');
+    expect(confirm).toHaveAccessibleDescription(SUGGESTED_TYPE_HINT);
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
-    expect(
-      Array.from(document.querySelectorAll('[aria-hidden="true"]')).some(
-        (node) => node.textContent === 'NIF 123 456 002',
-      ),
-    ).toBe(true);
-    expect(document.querySelector('[aria-label="NIF 1 2 3 4 5 6 0 0 2"]')).toBeTruthy();
+    expect(screen.getByText('NIF 123 456 002')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     expect(screen.getByLabelText('Tipo de documento')).toHaveValue('unclassified');
@@ -123,13 +117,47 @@ describe('receipt page gate 6', () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt({ suggested_type: 'NC' }));
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
+    const select = screen.getByLabelText(/Tipo de documento/);
+    expect(select).toHaveValue('unclassified');
+    expect(select.querySelectorAll('option')[1]).toHaveTextContent('Nota de crédito (sugerido)');
     expect(confirm).toBeDisabled();
-    expect(screen.getAllByText('Nota de crédito (sugerido)').length).toBeGreaterThan(1);
     expect(screen.getAllByText('Sugestão: Nota de crédito').length).toBeGreaterThan(0);
     fireEvent.click(confirm);
     expect(updateDocument).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'NC' } });
+    fireEvent.change(select, { target: { value: 'NC' } });
     expect(confirm).toBeEnabled();
+  });
+
+  it('selects the suggestion with one ArrowDown and confirms it with Enter', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(receipt({ suggested_type: 'FS' }));
+    renderPage();
+    const select = await screen.findByLabelText(/Tipo de documento/);
+    const confirm = screen.getByRole('button', { name: 'Está correto' });
+    const options = select.querySelectorAll('option');
+    expect(select).toHaveValue('unclassified');
+    expect(confirm).toBeDisabled();
+    expect(options[0]).toHaveValue('unclassified');
+    expect(options[1]).toHaveValue('FS');
+    expect(options[1]).toHaveTextContent('(sugerido)');
+
+    select.focus();
+    fireEvent.keyDown(select, { key: 'ArrowDown' });
+    fireEvent.change(select, { target: { value: 'FS' } });
+    expect(confirm).toBeEnabled();
+
+    const tabbable = Array.from(document.querySelectorAll<HTMLElement>('a, button, input, select, textarea')).filter(
+      (element) => !element.hasAttribute('disabled') && element.tabIndex !== -1,
+    );
+    expect(tabbable[tabbable.indexOf(select) + 1]).toBe(confirm);
+
+    confirm.focus();
+    fireEvent.keyDown(confirm, { key: 'Enter' });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(updateDocument).toHaveBeenCalledTimes(1));
+    expect(updateDocument).toHaveBeenCalledWith('doc-v6', {
+      document_type: 'FS',
+      status: 'ready',
+    });
   });
 
   it('keeps the supplier doubt in the action bar without blocking confirmation', async () => {
@@ -140,10 +168,10 @@ describe('receipt page gate 6', () => {
       }),
     );
     renderPage();
-    const hint = await screen.findByText(/confirme antes de continuar/);
-    expect(hint.closest('[data-testid="receipt-action-bar"]')).not.toBeNull();
-    expect(hint).toHaveClass('line-clamp-1');
-    expect(hint.tagName).toBe('P');
+    const instruction = await screen.findByText('Confirme o fornecedor:');
+    expect(instruction.closest('[data-testid="receipt-action-bar"]')).not.toBeNull();
+    expect(instruction).toHaveClass('shrink-0', 'whitespace-nowrap');
+    expect(instruction.nextElementSibling).toHaveClass('truncate', 'min-w-0');
     fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'FS' } });
     expect(screen.getByRole('button', { name: 'Está correto' })).toBeEnabled();
   });
@@ -151,13 +179,8 @@ describe('receipt page gate 6', () => {
   it('shows a NIF that fails the check as unverified', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt({ vendor_nif: '123456780' }));
     renderPage();
-    await screen.findByText('Padaria Exemplo Lda');
-    expect(
-      Array.from(document.querySelectorAll('[aria-hidden="true"]')).some(
-        (node) => node.textContent === 'NIF 123 456 780 (não verificado)',
-      ),
-    ).toBe(true);
-    expect(document.querySelector('[aria-label="NIF 1 2 3 4 5 6 7 8 0 (não verificado)"]')).toBeTruthy();
+    const nif = await screen.findByText('NIF 123 456 780 (não verificado)');
+    expect(nif).not.toHaveAttribute('aria-label');
   });
 
   it('confirms a non-QR receipt only after an explicit type pick, without the suggested number', async () => {

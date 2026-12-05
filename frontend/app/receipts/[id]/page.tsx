@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 import { api, Document, AuditEntry, AuditTrailResponse } from '@/lib/api';
-import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, confirmTypeForReview, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
+import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, SUGGESTED_TYPE_HINT, confirmTypeForReview, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
 import { portugueseNifDisplay } from '@/lib/nif';
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
@@ -159,7 +159,6 @@ export default function ReceiptDetailPage() {
   });
   // A suggestion can preselect the confirm control. It stays marked until the person changes it.
   const [confirmType, setConfirmType] = useState('unclassified');
-  const [typeTouched, setTypeTouched] = useState(false);
   const [acceptSeriesMismatch, setAcceptSeriesMismatch] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const loadSeq = useRef(0);
@@ -197,7 +196,6 @@ export default function ReceiptDetailPage() {
     setDocument(null);
     setIsEditing(false);
     setConfirmType('unclassified');
-    setTypeTouched(false);
     setAcceptSeriesMismatch(false);
     setIsLoading(true);
     setError(null);
@@ -219,7 +217,6 @@ export default function ReceiptDetailPage() {
       setDocument(null);
       setIsEditing(false);
       setConfirmType('unclassified');
-      setTypeTouched(false);
       setAcceptSeriesMismatch(false);
       setEditData({
         vendor_name: '',
@@ -583,18 +580,15 @@ export default function ReceiptDetailPage() {
     document.status === 'needs_review' &&
     typeof document.field_confidence?.vendor_name === 'number' &&
     document.field_confidence.vendor_name < 50;
-  const suggestionPending =
+  const awaitingSuggestion =
     !!document &&
     !isConcreteDocumentType(document.document_type) &&
     isConcreteDocumentType(document.suggested_type) &&
-    confirmType === document.suggested_type &&
-    !typeTouched;
-  const mustChooseType =
-    !!document && !isConcreteDocumentType(document.document_type) && !typeTouched;
-  const typeHint = !isConcreteDocumentType(confirmChosen)
-    ? 'Escolha o tipo de documento para confirmar.'
-    : suggestionPending
-      ? 'Sugerido a partir do documento. Confirme ou altere.'
+    !isConcreteDocumentType(confirmChosen);
+  const typeHint = awaitingSuggestion
+    ? SUGGESTED_TYPE_HINT
+    : !isConcreteDocumentType(confirmChosen)
+      ? 'Escolha o tipo de documento para confirmar.'
       : null;
   const confirmDescribedBy = [
     supplierNeedsConfirm ? 'confirm-supplier-hint' : null,
@@ -918,10 +912,7 @@ export default function ReceiptDetailPage() {
                   />
                   {portugueseNifDisplay(document.vendor_nif) ? (
                     <p id="edit-vendor-nif" className="mt-1 text-sm text-[var(--ff-text-muted)]">
-                      <span aria-hidden="true">{portugueseNifDisplay(document.vendor_nif)!.visible}</span>
-                      <span className="sr-only" aria-label={portugueseNifDisplay(document.vendor_nif)!.label}>
-                        {portugueseNifDisplay(document.vendor_nif)!.label}
-                      </span>
+                      {portugueseNifDisplay(document.vendor_nif)!.visible}
                     </p>
                   ) : null}
                 </div>
@@ -1000,9 +991,7 @@ export default function ReceiptDetailPage() {
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-[var(--ff-text-muted)]">Tipo</p>
                       <p className="font-semibold text-gray-900">
-                        {suggestionPending
-                          ? `${documentTypeLabel(document.suggested_type)} (sugerido)`
-                          : documentTypeLabel(document.document_type)}
+                        {documentTypeLabel(document.document_type)}
                       </p>
                       {document.document_type === 'unclassified' && document.suggested_type ? (
                         <p className="text-sm text-[var(--ff-text-muted)]">Sugestão: {documentTypeLabel(document.suggested_type)}</p>
@@ -1032,10 +1021,7 @@ export default function ReceiptDetailPage() {
                       </p>
                       {portugueseNifDisplay(document.vendor_nif) ? (
                         <p className="text-sm text-[var(--ff-text-muted)]">
-                          <span aria-hidden="true">{portugueseNifDisplay(document.vendor_nif)!.visible}</span>
-                          <span className="sr-only" aria-label={portugueseNifDisplay(document.vendor_nif)!.label}>
-                            {portugueseNifDisplay(document.vendor_nif)!.label}
-                          </span>
+                          {portugueseNifDisplay(document.vendor_nif)!.visible}
                         </p>
                       ) : null}
                       {supplierNeedsConfirm ? (
@@ -1349,31 +1335,33 @@ export default function ReceiptDetailPage() {
             ) : (
               <>
               {supplierNeedsConfirm ? (
-                <p id="confirm-supplier-hint" className="mb-3 line-clamp-1 text-sm text-amber-800">
-                  Fornecedor: <strong>{document.vendor_name || 'não detetado'}</strong> · confirme antes de continuar
+                <p id="confirm-supplier-hint" className="mb-3 flex min-w-0 text-sm text-amber-800">
+                  <span className="shrink-0 whitespace-nowrap">Confirme o fornecedor:</span>
+                  <span className="min-w-0 truncate"> {document.vendor_name || 'não detetado'}</span>
                 </p>
               ) : null}
               {!isConcreteDocumentType(document.document_type) ? (
                 <div className="mb-3 space-y-2">
                   <label htmlFor="confirm-document-type" className="block text-sm font-medium text-gray-700">
-                    {suggestionPending ? 'Tipo de documento (sugerido)' : 'Tipo de documento'}
+                    Tipo de documento
                   </label>
                   <select
                     id="confirm-document-type"
                     value={confirmType}
-                    onChange={(e) => {
-                      setTypeTouched(true);
-                      setConfirmType(e.target.value);
-                    }}
+                    onChange={(e) => setConfirmType(e.target.value)}
                     className="input"
-                    style={suggestionPending ? { borderColor: '#92400E' } : undefined}
+                    style={awaitingSuggestion ? { borderColor: '#92400E' } : undefined}
                     aria-describedby={typeHint ? 'confirm-type-hint' : undefined}
                   >
                     <option value="unclassified">Por classificar</option>
-                    {DOCUMENT_TYPE_OPTIONS.map((option) => (
+                    {DOCUMENT_TYPE_OPTIONS.filter((option) => option.value === document.suggested_type).map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label} (sugerido)
+                      </option>
+                    ))}
+                    {DOCUMENT_TYPE_OPTIONS.filter((option) => option.value !== document.suggested_type).map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
-                        {suggestionPending && option.value === document.suggested_type ? ' (sugerido)' : ''}
                       </option>
                     ))}
                   </select>
@@ -1406,7 +1394,7 @@ export default function ReceiptDetailPage() {
               <button
                 {...softDisabled(isSaving || saveWait.seconds !== null)}
                 onClick={handleConfirm}
-                disabled={!isConcreteDocumentType(confirmChosen) || mustChooseType || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
+                disabled={!isConcreteDocumentType(confirmChosen) || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
                 aria-describedby={confirmDescribedBy}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >

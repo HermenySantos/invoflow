@@ -99,12 +99,12 @@ describe('receipt page gate 7', () => {
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
     expect(confirm).toBeDisabled();
-    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('unclassified');
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getAllByText('Sugestão: Fatura')[0]);
-    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('FT');
+    expect(screen.getByLabelText(/Tipo de documento/)).toHaveValue('unclassified');
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     expect(screen.getByLabelText('N.º da fatura')).toHaveValue('');

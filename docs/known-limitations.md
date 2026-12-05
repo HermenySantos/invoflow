@@ -1,6 +1,6 @@
 # Known limitations
 
-A suggested document type is shown on the confirmation control and on the receipt card, marked as a suggestion. Confirming it requires choosing that type in the list. One tap on Está correto does not confirm a suggestion, including a credit note. The suggestion does not fill the edit form and does not fill the invoice number. A number stays a suggestion until the person types it.
+A suggested document type is the next option in the confirmation list, marked as a suggestion. The list starts on Por classificar, including when the suggestion is a credit note. Choosing that option enables confirmation. The suggestion does not fill the edit form and does not fill the invoice number. A number stays a suggestion until the person types it.
 
 ## Series token
 

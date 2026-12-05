@@ -13,15 +13,20 @@ export function AccountDeletedNotice() {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
+    let frame = 0;
+    const reveal = () => {
+      frame = requestAnimationFrame(() => setShow(true));
+    };
     if (params.get('conta') === 'eliminada') {
       sessionStorage.setItem(ACCOUNT_DELETED_KEY, '1');
-      setShow(true);
+      reveal();
       router.replace('/');
-      return;
+      return () => cancelAnimationFrame(frame);
     }
     if (sessionStorage.getItem(ACCOUNT_DELETED_KEY) === '1') {
       sessionStorage.removeItem(ACCOUNT_DELETED_KEY);
-      setShow(true);
+      reveal();
+      return () => cancelAnimationFrame(frame);
     }
   }, [params, router]);
 
