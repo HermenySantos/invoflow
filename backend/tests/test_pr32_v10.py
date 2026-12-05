@@ -21,6 +21,18 @@ from tests.test_pr32_v8 import _efatura, _qr_row
 from tests.test_qa_gate_ocr import _stored_receipt
 
 
+def _byte_storage():
+    class Storage:
+        def content_length(self, key):
+            return len(b"bytes")
+
+        def copy_object(self, key, dest):
+            dest.write(b"bytes")
+            return True
+
+    return Storage()
+
+
 @pytest.mark.parametrize(
     ("number", "prefix"),
     [
@@ -343,7 +355,7 @@ def test_printed_invoice_pair_is_stored_audited_and_listed(client, db, mock_user
     assert projection.json()["series_mismatch_heading"] == ACCEPTED_MISMATCH_HEADING
 
     service = ExportService()
-    service.storage = type("S", (), {"get_file": lambda self, key: b"bytes"})()
+    service.storage = _byte_storage()
     archive_bytes, _name = service.generate_export(db, stored.user_id, [stored], "2026-Q1")
     archive = zipfile.ZipFile(io.BytesIO(archive_bytes))
     accepted_csv = archive.read("pares_aceites.csv").decode("utf-8-sig")

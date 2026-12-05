@@ -42,7 +42,7 @@ def _receipt(client: TestClient, headers: dict, color: tuple[int, int, int], ven
     content = _image(color)
     filename = f"recibo-{uuid.uuid4().hex[:6]}.jpg"
     issued = client.post(
-        "/api/documents/upload-url", json={"filename": filename, "content_type": "image/jpeg"}, headers=headers
+        "/api/documents/upload-url", json={"filename": filename, "content_type": "image/jpeg", "file_size": len(content)}, headers=headers
     )
     assert issued.status_code == 200, issued.text
     key = issued.json()["storage_key"]

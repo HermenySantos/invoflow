@@ -115,7 +115,7 @@ def test_r2_erase_deletes_an_unconfirmed_upload_under_the_prefix(
     try:
         issued = client.post(
             "/api/documents/upload-url",
-            json={"filename": "tarde.jpg", "content_type": "image/jpeg"},
+            json={"filename": "tarde.jpg", "content_type": "image/jpeg", "file_size": 12},
         )
         assert issued.status_code == 200, issued.text
         body = issued.json()

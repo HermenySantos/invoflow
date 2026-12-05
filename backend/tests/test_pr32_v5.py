@@ -22,6 +22,18 @@ from tests.test_export import PT_CSV_HEADERS, read_csv
 from tests.test_qa_gate_ocr import SYNTHETIC_NIF
 
 
+def _byte_storage():
+    class Storage:
+        def content_length(self, key):
+            return len(b"bytes")
+
+        def copy_object(self, key, dest):
+            dest.write(b"bytes")
+            return True
+
+    return Storage()
+
+
 def _qr(code: str):
     parsed = parse_invoice_qr(
         f"A:{SYNTHETIC_NIF}*B:999999990*C:PT*D:{code}*E:N*F:20260115*G:{code} A/1*"
@@ -190,7 +202,7 @@ def test_exports_list_rows_left_out_of_the_totals():
         expense_category="office",
     )
     service = ExportService()
-    service.storage = type("S", (), {"get_file": lambda self, key: b"bytes"})()
+    service.storage = _byte_storage()
     archive_bytes, _name = service.generate_export(None, "u", [counted, waiting], "2026-09")
     import zipfile
 

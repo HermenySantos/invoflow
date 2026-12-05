@@ -124,7 +124,7 @@ class User:
 
     def upload(self):
         issued = self.client.post(
-            "/api/documents/upload-url", json={"filename": "r.jpg", "content_type": "image/jpeg"}
+            "/api/documents/upload-url", json={"filename": "r.jpg", "content_type": "image/jpeg", "file_size": len(_jpeg())}
         )
         assert issued.status_code == 200, issued.text
         body = issued.json()
@@ -281,12 +281,13 @@ def _seed_scans(engine, user_id: str) -> None:
                     "vendor_nif, invoice_number, document_type, document_date, "
                     "net_amount, vat_amount, gross_amount, expense_category, created_at, updated_at"
                     ") VALUES ("
-                    ":id, :user_id, 'ready', 'storm/scan.jpg', 'scan.jpg', 'image/jpeg', "
+                    ":id, :user_id, 'ready', :storage_key, 'scan.jpg', 'image/jpeg', "
                     ":nif, :number, 'FT', :issued, :net, :vat, :gross, 'office', :now, :now)"
                 ),
                 {
                     "id": str(uuid.uuid4()),
                     "user_id": user_id,
+                    "storage_key": f"storm/{uuid.uuid4().hex}.jpg",
                     "nif": invoice.issuer_nif,
                     "number": invoice.invoice_number,
                     "issued": invoice.issue_date,

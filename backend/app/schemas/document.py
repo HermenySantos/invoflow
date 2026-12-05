@@ -11,6 +11,8 @@ class UploadUrlRequest(BaseModel):
     """Request for a presigned upload URL."""
     filename: str = Field(..., min_length=1, max_length=255)
     content_type: str = Field(..., pattern=r"^(image/[A-Za-z0-9.+-]+|application/pdf)$")
+    # Signed into the presigned PUT. Over the cap is rejected by the route as 413.
+    file_size: int = Field(..., ge=1)
 
 
 class UploadUrlResponse(BaseModel):
@@ -25,7 +27,7 @@ class DocumentCreate(BaseModel):
     storage_key: str = Field(..., min_length=1, max_length=500)
     original_filename: str = Field(..., min_length=1, max_length=255)
     mime_type: str = Field(..., pattern=r"^(image/[A-Za-z0-9.+-]+|application/pdf)$")
-    file_size: Optional[int] = None
+    file_size: Optional[int] = Field(default=None, ge=0)
 
 
 _AMOUNT_TOLERANCE = Decimal("0.01")

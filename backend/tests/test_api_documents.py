@@ -35,6 +35,7 @@ class TestDocumentAPI:
             json={
                 "filename": "test-receipt.jpg",
                 "content_type": "image/jpeg",
+                "file_size": 4,
             },
         )
         assert response.status_code == 200
@@ -53,6 +54,7 @@ class TestDocumentAPI:
             json={
                 "filename": "test-receipt.jpg",
                 "content_type": "image/jpeg",
+                "file_size": 4,
             },
         )
         storage_key = upload_response.json()["storage_key"]
@@ -66,14 +68,14 @@ class TestDocumentAPI:
                 "storage_key": storage_key,
                 "original_filename": "test-receipt.jpg",
                 "mime_type": "image/jpeg",
-                "file_size": 1024,
+                "file_size": 4,
             },
         )
         assert response.status_code == 201
         data = response.json()
         assert data["original_filename"] == "test-receipt.jpg"
         assert data["mime_type"] == "image/jpeg"
-        assert data["file_size"] == 1024
+        assert data["file_size"] == 4
         # The upload returns before OCR; reading happens in the background.
         assert data["status"] == "processing"
         read = client.get(f"/api/documents/{data['id']}", headers=mock_user_headers).json()
@@ -85,7 +87,7 @@ class TestDocumentAPI:
         upload_response = client.post(
             "/api/documents/upload-url",
             headers=mock_user_headers,
-            json={"filename": "test.jpg", "content_type": "image/jpeg"},
+            json={"filename": "test.jpg", "content_type": "image/jpeg", "file_size": 4},
         )
         storage_key = upload_response.json()["storage_key"]
         _store(client, storage_key)
@@ -97,7 +99,7 @@ class TestDocumentAPI:
                 "storage_key": storage_key,
                 "original_filename": "test.jpg",
                 "mime_type": "image/jpeg",
-                "file_size": 1024,
+                "file_size": 4,
             },
         )
         doc_id = create_response.json()["id"]
@@ -123,7 +125,7 @@ class TestDocumentAPI:
         upload_response = client.post(
             "/api/documents/upload-url",
             headers=mock_user_headers,
-            json={"filename": "test.jpg", "content_type": "image/jpeg"},
+            json={"filename": "test.jpg", "content_type": "image/jpeg", "file_size": 4},
         )
         storage_key = upload_response.json()["storage_key"]
         _store(client, storage_key)
@@ -135,7 +137,7 @@ class TestDocumentAPI:
                 "storage_key": storage_key,
                 "original_filename": "test.jpg",
                 "mime_type": "image/jpeg",
-                "file_size": 1024,
+                "file_size": 4,
             },
         )
         doc_id = create_response.json()["id"]
@@ -160,7 +162,7 @@ class TestDocumentAPI:
         upload_response = client.post(
             "/api/documents/upload-url",
             headers=mock_user_headers,
-            json={"filename": "test.jpg", "content_type": "image/jpeg"},
+            json={"filename": "test.jpg", "content_type": "image/jpeg", "file_size": 4},
         )
         storage_key = upload_response.json()["storage_key"]
         _store(client, storage_key)
@@ -172,7 +174,7 @@ class TestDocumentAPI:
                 "storage_key": storage_key,
                 "original_filename": "test.jpg",
                 "mime_type": "image/jpeg",
-                "file_size": 1024,
+                "file_size": 4,
             },
         )
         doc_id = create_response.json()["id"]
@@ -209,7 +211,7 @@ class TestDocumentAPI:
             upload_response = client.post(
                 "/api/documents/upload-url",
                 headers=mock_user_headers,
-                json={"filename": f"test{i}.jpg", "content_type": "image/jpeg"},
+                json={"filename": f"test{i}.jpg", "content_type": "image/jpeg", "file_size": 4},
             )
             storage_key = upload_response.json()["storage_key"]
             _store(client, storage_key)
@@ -220,7 +222,7 @@ class TestDocumentAPI:
                     "storage_key": storage_key,
                     "original_filename": f"test{i}.jpg",
                     "mime_type": "image/jpeg",
-                    "file_size": 1024,
+                    "file_size": 4,
                 },
             )
 

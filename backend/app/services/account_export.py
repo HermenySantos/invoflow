@@ -87,11 +87,9 @@ class AccountExportService:
             files: dict[str, Optional[str]] = {}
             for doc in documents:
                 entry = self._file_entry(doc)
-                content = self._owned_file(doc, user)
-                if content is None:
+                if not self._write_owned_file(zf, doc, user, entry):
                     files[doc.id] = None
                     continue
-                zf.writestr(entry, content)
                 files[doc.id] = entry
 
             document_rows = [{**_row(doc, _DOCUMENT_INTERNAL), "ficheiro": files[doc.id]} for doc in documents]
@@ -115,13 +113,16 @@ class AccountExportService:
         filename = f"Invoflow_meus_dados_{now.strftime('%Y%m%d_%H%M%S')}.zip"
         return buffer.getvalue(), filename
 
-    def _owned_file(self, doc: Document, user: User) -> Optional[bytes]:
+    def _write_owned_file(self, archive, doc: Document, user: User, entry: str) -> bool:
         # Upload keys are issued under the owner's folder. A row pointing anywhere
         # else must not pull another account's file into this archive.
         key = doc.storage_key or ""
         if not key.startswith(f"{user.clerk_id}/") or any(part == ".." for part in key.split("/")):
-            return None
-        return self.storage.get_file(key)
+            return False
+        if self.storage.content_length(key) is None:
+            return False
+        with archive.open(entry, "w") as dest:
+            return self.storage.copy_object(key, dest)
 
     @staticmethod
     def _file_entry(doc: Document) -> str:

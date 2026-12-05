@@ -107,7 +107,7 @@ def _headers(name: str) -> dict:
 def world(client: TestClient, db: Session) -> World:
     a, b = _headers("a"), _headers("b")
     filename = f"recibo-segredo-{uuid.uuid4().hex[:6]}.jpg"
-    issued = client.post("/api/documents/upload-url", json={"filename": filename, "content_type": "image/jpeg"}, headers=a)
+    issued = client.post("/api/documents/upload-url", json={"filename": filename, "content_type": "image/jpeg", "file_size": 4}, headers=a)
     assert issued.status_code == 200, issued.text
     key = issued.json()["storage_key"]
     assert client.put(issued.json()["upload_url"], content=b"\xff\xd8\xff\xd9", headers=a).status_code == 200
@@ -197,7 +197,7 @@ def _signed(url: str) -> str:
 
 @attack("POST", "/api/documents/upload-url")
 def _upload_url(client: TestClient, w: World) -> list[httpx.Response]:
-    r = client.post("/api/documents/upload-url", json={"filename": "../../vitima.jpg", "content_type": "image/jpeg"}, headers=w.b)
+    r = client.post("/api/documents/upload-url", json={"filename": "../../vitima.jpg", "content_type": "image/jpeg", "file_size": 4}, headers=w.b)
     assert r.status_code == 200
     key = r.json()["storage_key"]
     assert key.startswith(f"{w.b['X-Mock-User-Id']}/")
@@ -319,7 +319,7 @@ def _account_export(client: TestClient, w: World) -> list[httpx.Response]:
 
 
 def _b_signature(client: TestClient, w: World) -> str:
-    issued = client.post("/api/documents/upload-url", json={"filename": "b.jpg", "content_type": "image/jpeg"}, headers=w.b)
+    issued = client.post("/api/documents/upload-url", json={"filename": "b.jpg", "content_type": "image/jpeg", "file_size": 4}, headers=w.b)
     return _signed(issued.json()["upload_url"])
 
 

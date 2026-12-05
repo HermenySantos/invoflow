@@ -23,6 +23,7 @@ from app.models import (  # noqa: F401
     EfaturaLink,
     WaitlistSignup,
     DeletedAccount,
+    Migration017HiddenDocument,
 )
 
 config = context.config

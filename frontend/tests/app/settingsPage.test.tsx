@@ -607,6 +607,113 @@ describe('Exportar os meus dados', () => {
     await waitFor(() => expect(document.activeElement).toBe(signOut));
   });
 
+  async function finishExport410(focus: (exportButton: HTMLElement) => void) {
+    let finish: (response: Response) => void = () => {};
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    signInDemo();
+    renderSettings();
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    fireEvent.click(exportButton);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    focus(exportButton);
+    await act(async () => {
+      finish(new Response('{}', { status: 410 }));
+      await Promise.resolve();
+    });
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
+  }
+
+  it('moves focus to Terminar sessão when an export 410 arrives on the export icon', async () => {
+    await finishExport410((exportButton) => {
+      const icon = exportButton.querySelector('svg');
+      expect(icon).not.toBeNull();
+      (icon as SVGElement).tabIndex = -1;
+      (icon as SVGElement).focus();
+      expect(document.activeElement).toBe(icon);
+    });
+  });
+
+  it('moves focus from the data section when an export 410 arrives off the export button (FL3)', async () => {
+    await finishExport410((exportButton) => {
+      const description = document.getElementById('export-description');
+      const data = document.getElementById('data-heading')?.closest('section');
+      expect(description).not.toBeNull();
+      expect(data?.contains(description!)).toBe(true);
+      // Not inside Exportar, so the export-button check cannot move this focus.
+      expect(exportButton.contains(description!)).toBe(false);
+      description!.tabIndex = -1;
+      description!.focus();
+      expect(document.activeElement).toBe(description);
+    });
+  });
+
+  it('moves focus from the account sign-out button when an export 410 arrives (FL4)', async () => {
+    await finishExport410((exportButton) => {
+      const accountSignOut = screen.getByRole('button', { name: 'Terminar sessão' });
+      const account = document.getElementById('account-heading')?.closest('section');
+      const data = document.getElementById('data-heading')?.closest('section');
+      expect(account?.contains(accountSignOut)).toBe(true);
+      expect(data?.contains(accountSignOut)).toBe(false);
+      expect(exportButton.contains(accountSignOut)).toBe(false);
+      accountSignOut.focus();
+      expect(document.activeElement).toBe(accountSignOut);
+    });
+  });
+
+  it('moves focus to Terminar sessão when an export 410 arrives on the danger heading', async () => {
+    await finishExport410(() => {
+      const heading = screen.getByRole('heading', { name: 'Zona de perigo' });
+      heading.tabIndex = -1;
+      heading.focus();
+      expect(document.activeElement).toBe(heading);
+    });
+  });
+
+  it('shows the deleted account when the check returns 410 just before the timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish: (response: Response) => void = () => {};
+      vi.mocked(global.fetch).mockReturnValue(
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      signInDemo();
+      renderSettings();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(7999);
+      });
+      expect(screen.queryByText('A sua conta foi eliminada.')).not.toBeInTheDocument();
+      await act(async () => {
+        finish(new Response('{}', { status: 410 }));
+        await Promise.resolve();
+      });
+      expect(screen.getByText('A sua conta foi eliminada.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows an error toast when the export fails, and clears it on Fechar', async () => {
     vi.mocked(global.fetch).mockResolvedValue(new Response('{}', { status: 500 }));
     signInDemo();

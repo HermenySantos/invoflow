@@ -21,7 +21,7 @@ def upload_document(client: TestClient, headers: dict) -> dict:
     client.put(get_storage_service().get_upload_url(key, "image/jpeg"), content=b"\xff\xd8\xff\xd9")
     response = client.post(
         "/api/documents",
-        json={"storage_key": key, "original_filename": "recibo.jpg", "file_size": 10, "mime_type": "image/jpeg"},
+        json={"storage_key": key, "original_filename": "recibo.jpg", "file_size": 4, "mime_type": "image/jpeg"},
         headers=headers,
     )
     assert response.status_code == 201, response.text
@@ -42,7 +42,7 @@ def test_cannot_register_another_users_storage_key(client: TestClient):
 
     response = client.post(
         "/api/documents",
-        json={"storage_key": stolen_key, "original_filename": "recibo.jpg", "file_size": 10, "mime_type": "image/jpeg"},
+        json={"storage_key": stolen_key, "original_filename": "recibo.jpg", "file_size": 4, "mime_type": "image/jpeg"},
         headers=other,
     )
     assert response.status_code == 403

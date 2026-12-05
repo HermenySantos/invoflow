@@ -17,7 +17,7 @@ def test_delete_hides_the_receipt_but_keeps_the_original(client: TestClient, db)
     client.put(storage.get_upload_url(key, "image/jpeg"), content=b"\xff\xd8\xff\xd9")
     created = client.post(
         "/api/documents",
-        json={"storage_key": key, "original_filename": "recibo.jpg", "file_size": 8, "mime_type": "image/jpeg"},
+        json={"storage_key": key, "original_filename": "recibo.jpg", "file_size": 4, "mime_type": "image/jpeg"},
         headers=headers,
     ).json()
 

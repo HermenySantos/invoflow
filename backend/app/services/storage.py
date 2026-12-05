@@ -33,6 +33,22 @@ MOCK_STORAGE_DIR = Path(__file__).parent.parent.parent / "mock_storage"
 MAX_FILE_SIZE = 10 * 1024 * 1024
 
 
+class StoredObjectTooLarge(Exception):
+    """Object is over MAX_FILE_SIZE. The body was not downloaded."""
+
+    def __init__(self, size: int):
+        self.size = int(size)
+        super().__init__(self.size)
+
+
+def file_exceeds_cap(size: int) -> bool:
+    return size > MAX_FILE_SIZE
+
+
+def file_too_large_detail() -> str:
+    return f"File size exceeds maximum allowed size of {MAX_FILE_SIZE // (1024 * 1024)}MB"
+
+
 _MOCK_URL_SECRET = (get_settings().mock_url_secret or secrets.token_hex(32)).encode()
 
 # 10 MB at 300 kbit/s takes about 4.7 minutes. Five minutes is the shortest
@@ -130,17 +146,30 @@ class StorageService:
         safe_filename = "".join(c if c.isalnum() or c in ".-_" else "_" for c in filename)
         return f"{user_id}/{timestamp}/{unique_id}_{safe_filename}"
 
-    def get_upload_url(self, storage_key: str, content_type: str, expires_in: int = PRESIGN_PUT_SECONDS) -> str:
+    def get_upload_url(
+        self,
+        storage_key: str,
+        content_type: str,
+        expires_in: int = PRESIGN_PUT_SECONDS,
+        *,
+        content_length: Optional[int] = None,
+    ) -> str:
         if self.mock_mode:
             # Relative URL so the Next.js rewrite (or same-origin API) can proxy it.
             return sign_mock_url("/api/files/mock-upload/", storage_key, expires_in)
 
+        if content_length is None or content_length < 1 or file_exceeds_cap(content_length):
+            raise ValueError("content length is required and must be within the upload cap")
+
+        # R2 has no presigned POST, so it cannot apply content-length-range.
+        # ContentLength is signed; any other Content-Length fails the signature.
         url = self.s3_client.generate_presigned_url(
             "put_object",
             Params={
                 "Bucket": self.bucket_name,
                 "Key": storage_key,
                 "ContentType": content_type,
+                "ContentLength": int(content_length),
             },
             ExpiresIn=expires_in,
         )
@@ -183,16 +212,121 @@ class StorageService:
             return
         self.s3_client.put_object(Bucket=self.bucket_name, Key=storage_key, Body=content)
 
-    def get_file(self, storage_key: str) -> Optional[bytes]:
+    def content_length(self, storage_key: str) -> Optional[int]:
+        """Size from HEAD or stat. None if the object is missing. Does not download it."""
         if self.mock_mode:
-            return self.get_file_mock(storage_key)
+            try:
+                file_path = _validate_storage_key(storage_key, MOCK_STORAGE_DIR)
+            except ValueError:
+                return None
+            if not file_path.is_file():
+                return None
+            return file_path.stat().st_size
+
         if not self.s3_client:
             return None
+        from botocore.exceptions import ClientError
+
+        try:
+            head = self.s3_client.head_object(Bucket=self.bucket_name, Key=storage_key)
+        except ClientError as exc:
+            code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
+        length = head.get("ContentLength")
+        if length is None:
+            return None
+        return int(length)
+
+    def get_file(self, storage_key: str) -> Optional[bytes]:
+        try:
+            size = self.content_length(storage_key)
+        except Exception:
+            logger.exception("Could not read the size of %s", storage_key)
+            return None
+        if size is None:
+            return None
+        if file_exceeds_cap(size):
+            raise StoredObjectTooLarge(size)
+        try:
+            if self.mock_mode:
+                return self._read_mock_capped(storage_key)
+            return self._read_object_capped(storage_key)
+        except StoredObjectTooLarge:
+            raise
+        except Exception:
+            logger.exception("Could not read %s", storage_key)
+            return None
+
+    def _read_mock_capped(self, storage_key: str) -> Optional[bytes]:
+        file_path = _validate_storage_key(storage_key, MOCK_STORAGE_DIR)
+        if not file_path.is_file():
+            return None
+        size = file_path.stat().st_size
+        if file_exceeds_cap(size):
+            raise StoredObjectTooLarge(size)
+        with file_path.open("rb") as handle:
+            data = handle.read(MAX_FILE_SIZE + 1)
+        if len(data) > MAX_FILE_SIZE:
+            raise StoredObjectTooLarge(len(data))
+        return data
+
+    def _read_object_capped(self, storage_key: str) -> bytes:
+        # Inclusive range end, so the response is at most one byte over the cap.
+        obj = self.s3_client.get_object(
+            Bucket=self.bucket_name,
+            Key=storage_key,
+            Range=f"bytes=0-{MAX_FILE_SIZE}",
+        )
+        body = obj["Body"]
+        try:
+            data = body.read(MAX_FILE_SIZE + 1)
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                close()
+        if not isinstance(data, (bytes, bytearray)):
+            data = bytes(data)
+        else:
+            data = bytes(data)
+        if len(data) > MAX_FILE_SIZE + 1:
+            data = data[: MAX_FILE_SIZE + 1]
+        if len(data) > MAX_FILE_SIZE:
+            raise StoredObjectTooLarge(len(data))
+        return data
+
+    def copy_object(self, storage_key: str, dest) -> bool:
+        """Stream the object into dest in chunks. No size cap. False if it is missing."""
+        if self.mock_mode:
+            try:
+                file_path = _validate_storage_key(storage_key, MOCK_STORAGE_DIR)
+            except ValueError:
+                return False
+            if not file_path.is_file():
+                return False
+            with file_path.open("rb") as source:
+                _copy_chunks(source, dest)
+            return True
+        if not self.s3_client:
+            return False
+        from botocore.exceptions import ClientError
+
         try:
             obj = self.s3_client.get_object(Bucket=self.bucket_name, Key=storage_key)
-            return obj["Body"].read()
-        except Exception:
-            return None
+        except ClientError as exc:
+            code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                return False
+            raise
+        body = obj["Body"]
+        try:
+            _copy_chunks(body, dest)
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                close()
+        return True
 
     def get_file_mock(self, storage_key: str) -> Optional[bytes]:
         """Get file from local filesystem in mock mode."""
@@ -200,12 +334,11 @@ class StorageService:
             raise RuntimeError("get_file_mock called in non-mock mode")
 
         try:
-            file_path = _validate_storage_key(storage_key, MOCK_STORAGE_DIR)
-            if file_path.exists():
-                return file_path.read_bytes()
+            return self._read_mock_capped(storage_key)
+        except StoredObjectTooLarge:
+            raise
         except (ValueError, OSError):
             return None
-        return None
 
     def get_file_path_mock(self, storage_key: str) -> Optional[Path]:
         if not self.mock_mode:
@@ -323,6 +456,14 @@ class StorageService:
             if code in {"404", "NoSuchKey", "NotFound"}:
                 return False
             raise
+
+
+def _copy_chunks(source, dest, chunk_size: int = 64 * 1024) -> None:
+    while True:
+        chunk = source.read(chunk_size)
+        if not chunk:
+            break
+        dest.write(chunk)
 
 
 _storage_service: Optional[StorageService] = None

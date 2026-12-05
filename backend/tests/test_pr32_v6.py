@@ -23,6 +23,18 @@ from tests.test_export import read_csv
 from tests.test_qa_gate_ocr import _stored_receipt
 
 
+def _byte_storage():
+    class Storage:
+        def content_length(self, key):
+            return len(b"bytes")
+
+        def copy_object(self, key, dest):
+            dest.write(b"bytes")
+            return True
+
+    return Storage()
+
+
 def _suggest(text: str):
     fields = extract_fields(text)
     assert fields.document_type == "unclassified"
@@ -130,7 +142,7 @@ def test_x3_pdf_excluded_list_says_when_it_is_capped():
             )
         )
     service = ExportService()
-    service.storage = type("S", (), {"get_file": lambda self, key: b"bytes"})()
+    service.storage = _byte_storage()
     archive_bytes, _name = service.generate_export(None, "u", documents, "2026-09")
     archive = zipfile.ZipFile(io.BytesIO(archive_bytes))
     review = archive.read("documentos_por_rever.csv").decode("utf-8")
@@ -265,7 +277,7 @@ def test_summary_and_exports_agree_on_cancelled_and_duplicates(client, db: Sessi
 
     documents = db.query(Document).filter(Document.user_id == user.id).all()
     service = ExportService()
-    service.storage = type("S", (), {"get_file": lambda self, key: b"bytes"})()
+    service.storage = _byte_storage()
     archive_bytes, _name = service.generate_export(None, user.id, documents, "2026-09")
     archive = zipfile.ZipFile(io.BytesIO(archive_bytes))
     review = archive.read("documentos_por_rever.csv").decode("utf-8")

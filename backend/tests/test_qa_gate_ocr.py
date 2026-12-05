@@ -340,7 +340,7 @@ def test_review_patch_rejects_a_negative_credit_note(client: TestClient, db: Ses
     upload = client.post(
         "/api/documents/upload-url",
         headers=mock_user_headers,
-        json={"filename": "nc.jpg", "content_type": "image/jpeg"},
+        json={"filename": "nc.jpg", "content_type": "image/jpeg", "file_size": len(_JPEG)},
     )
     storage_key = upload.json()["storage_key"]
     client.put(get_storage_service().get_upload_url(storage_key, "image/jpeg"), content=_JPEG)

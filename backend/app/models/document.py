@@ -89,6 +89,16 @@ class Document(Base):
             postgresql_where=sql_text("deleted_at IS NULL"),
             sqlite_where=sql_text("deleted_at IS NULL"),
         ),
+        # One live receipt per uploaded object. e-Fatura rows reuse a source key
+        # when a second invoice has to be stored, and a hidden row may share a key.
+        Index(
+            "uq_documents_user_storage_key",
+            "user_id",
+            "storage_key",
+            unique=True,
+            postgresql_where=sql_text("deleted_at IS NULL AND storage_key NOT LIKE 'efatura/%'"),
+            sqlite_where=sql_text("deleted_at IS NULL AND storage_key NOT LIKE 'efatura/%'"),
+        ),
     )
 
     # Relationships

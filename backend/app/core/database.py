@@ -14,8 +14,9 @@ if settings.database_url.startswith("sqlite"):
     # SQLite + QueuePool + pool_size is a common local-dev crash.
     engine_kwargs = {}
 else:
-    # A session left idle inside a transaction keeps its row locks. Background
-    # OCR holds a transaction open across a read, so the limit is generous.
+    # A session left idle inside a transaction keeps its row locks. OCR closes
+    # its session before reading the file, so a backlog does not pin one of
+    # these 5 + 10 connections for the whole run.
     # No row-lock wait outlasts the e-Fatura pull's own 30 s wait; past it the
     # request is a 503 the user can retry.
     connect_args = {
