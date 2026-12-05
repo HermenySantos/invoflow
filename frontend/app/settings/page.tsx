@@ -40,9 +40,18 @@ function PendingSignOutSlot() {
   );
 }
 
-function focusIsExportOrBody(active: Element | null, exportButton: HTMLElement | null): boolean {
+function focusMovesToDeletedSignOut(active: Element | null, exportButton: HTMLElement | null): boolean {
   if (active == null || active === document.body || active === document.documentElement) return true;
-  return exportButton != null && active === exportButton;
+  if (!(active instanceof Element)) return false;
+  if (exportButton != null && (active === exportButton || exportButton.contains(active))) return true;
+  const danger = document.getElementById('danger-heading')?.closest('section');
+  if (danger?.contains(active)) return true;
+  const data = document.getElementById('data-heading')?.closest('section');
+  if (data?.contains(active)) return true;
+  const account = document.getElementById('account-heading')?.closest('section');
+  // Enviar comentários stays. The account Terminar sessão button does not.
+  if (account?.contains(active) && active.closest('button')) return true;
+  return false;
 }
 
 /** On unless NEXT_PUBLIC_ACCOUNT_EXPORT=0, which matches a backend with ACCOUNT_EXPORT_ENABLED=false. */
@@ -119,7 +128,7 @@ function SettingsContent() {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
         if (gone) {
           setAccountStatus('deleted');
-          setFocusDeletedSignOut(focusIsExportOrBody(document.activeElement, exportButtonRef.current));
+          setFocusDeletedSignOut(focusMovesToDeletedSignOut(document.activeElement, exportButtonRef.current));
           setExportError(null);
         } else {
           setExportError(EXPORT_FAILED);
@@ -136,6 +145,9 @@ function SettingsContent() {
         <h2 id="account-heading" className="sr-only">
           Conta
         </h2>
+        <p role="status" className="sr-only">
+          {accountStatus === 'pending' ? 'A carregar…' : ''}
+        </p>
         <dl className="card divide-y divide-[var(--ff-border)]">
           {name && (
             <div className="px-4 py-3">

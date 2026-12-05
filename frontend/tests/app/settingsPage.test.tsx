@@ -338,6 +338,9 @@ describe('Exportar os meus dados', () => {
       const spinner = placeholder?.querySelector('.animate-spin');
       expect(spinner).not.toBeNull();
       expect(spinner).toHaveClass('h-4', 'w-4', 'text-gray-900', 'opacity-0', 'motion-reduce:animate-none');
+      const loading = screen.getByText('A carregar…');
+      expect(loading.closest('[role="status"]')).not.toBeNull();
+      expect(placeholder?.contains(loading)).toBe(false);
       expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
 
       await act(async () => {
@@ -384,6 +387,7 @@ describe('Exportar os meus dados', () => {
       expect(screen.getByRole('button', { name: 'Exportar os meus dados' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Eliminar conta' })).toBeInTheDocument();
       expect(screen.queryByText('A sua conta foi eliminada.')).not.toBeInTheDocument();
+      expect(screen.queryByText('A carregar…')).not.toBeInTheDocument();
       expect(document.getElementById('account-heading')?.closest('section')).not.toHaveAttribute('aria-busy');
 
       await act(async () => {
@@ -521,6 +525,79 @@ describe('Exportar os meus dados', () => {
     });
     exportButton.blur();
     expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      finish(new Response('{}', { status: 410 }));
+      await Promise.resolve();
+    });
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
+  });
+
+  it('moves focus to Terminar sessão when an export 410 removes Eliminar conta', async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    signInDemo();
+    renderSettings();
+
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    const remove = screen.getByRole('button', { name: 'Eliminar conta' });
+    fireEvent.click(exportButton);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    remove.focus();
+    expect(document.activeElement).toBe(remove);
+
+    await act(async () => {
+      finish(new Response('{}', { status: 410 }));
+      await Promise.resolve();
+    });
+    const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
+    expect(signOut.closest('[role="alert"]')).not.toBeNull();
+  });
+
+  it('moves focus to Terminar sessão when an export 410 arrives with focus on the document element', async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    signInDemo();
+    renderSettings();
+
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    fireEvent.click(exportButton);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    document.documentElement.tabIndex = -1;
+    document.documentElement.focus();
+    expect(document.activeElement).toBe(document.documentElement);
 
     await act(async () => {
       finish(new Response('{}', { status: 410 }));

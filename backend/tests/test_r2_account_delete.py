@@ -1,5 +1,6 @@
 """Account erase against R2, simulated with moto. Mock storage never reaches this path."""
 
+import time
 import uuid
 
 import boto3
@@ -100,10 +101,12 @@ def test_a_head_error_keeps_the_erase_from_calling_clerk(r2, monkeypatch):
     assert called == []
 
 
-def test_r2_erase_removes_an_unconfirmed_upload_and_refuses_the_old_url(
+def test_r2_erase_deletes_an_unconfirmed_upload_under_the_prefix(
     client: TestClient, r2, monkeypatch
 ):
-    """D-5r: a presigned upload that was never confirmed, or that arrives after erase, leaves nothing."""
+    """Erase removes every key under the Clerk id, including one that was never confirmed."""
+    from app.services.storage import PRESIGN_PUT_SECONDS
+
     storage, s3 = r2
     clerk_id = f"user_{uuid.uuid4().hex[:8]}"
     monkeypatch.setattr(get_settings(), "clerk_secret_key", "sk_test_fixture")
@@ -116,27 +119,24 @@ def test_r2_erase_removes_an_unconfirmed_upload_and_refuses_the_old_url(
         )
         assert issued.status_code == 200, issued.text
         body = issued.json()
-        assert body["upload_url"].startswith("/api/files/mock-upload/")
-        assert "r2.cloudflarestorage.com" not in body["upload_url"]
+        assert body["expires_in"] == PRESIGN_PUT_SECONDS == 300
+        assert "/api/files/mock-upload/" not in body["upload_url"]
+        from urllib.parse import parse_qs, urlparse
+
+        query = parse_qs(urlparse(body["upload_url"]).query)
+        if "X-Amz-Expires" in query:
+            assert query["X-Amz-Expires"] == ["300"]
+        else:
+            remaining = int(query["Expires"][0]) - int(time.time())
+            assert 290 <= remaining <= 300
         key = body["storage_key"]
         assert key.startswith(f"{clerk_id}/")
-        stored = client.put(body["upload_url"], content=b"orphan-bytes")
-        assert stored.status_code == 200, stored.text
-        assert s3.get_object(Bucket="invoflow-test", Key=key)["Body"].read() == b"orphan-bytes"
-
-        later = client.post(
-            "/api/documents/upload-url",
-            json={"filename": "depois.jpg", "content_type": "image/jpeg"},
-        )
-        assert later.status_code == 200, later.text
+        s3.put_object(Bucket="invoflow-test", Key=key, Body=b"orphan-bytes", ContentType="image/jpeg")
+        stray = f"{clerk_id}/stray/never-confirmed.bin"
+        s3.put_object(Bucket="invoflow-test", Key=stray, Body=b"stray")
 
         deleted = client.delete("/api/account")
         assert deleted.status_code == 204, deleted.text
-        assert storage.list_prefix(f"{clerk_id}/") == []
-
-        refused = client.put(later.json()["upload_url"], content=b"late")
-        assert refused.status_code == 410
-        assert refused.json()["detail"] == "A sua conta foi eliminada."
         assert storage.list_prefix(f"{clerk_id}/") == []
         listed = s3.list_objects_v2(Bucket="invoflow-test", Prefix=f"{clerk_id}/")
         assert listed.get("Contents") in (None, [])

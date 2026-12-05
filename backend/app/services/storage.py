@@ -33,24 +33,16 @@ MOCK_STORAGE_DIR = Path(__file__).parent.parent.parent / "mock_storage"
 MAX_FILE_SIZE = 10 * 1024 * 1024
 
 
-# Stable across workers when an explicit secret or the R2 key is configured.
-# Mock mode with neither set keeps one process-local key, as before.
-_EPHEMERAL_UPLOAD_SECRET = secrets.token_hex(32).encode()
+_MOCK_URL_SECRET = (get_settings().mock_url_secret or secrets.token_hex(32)).encode()
 
-
-def _upload_mac_key() -> bytes:
-    explicit = (get_settings().mock_url_secret or "").strip()
-    if explicit:
-        return explicit.encode()
-    access = (get_settings().r2_secret_access_key or "").strip()
-    if access:
-        return access.encode()
-    return _EPHEMERAL_UPLOAD_SECRET
+# 10 MB at 300 kbit/s takes about 4.7 minutes. Five minutes is the shortest
+# round window that still finishes that upload, with a little room for a stall.
+PRESIGN_PUT_SECONDS = 300
 
 
 def _mock_signature(storage_key: str, expires: int) -> str:
     message = f"{storage_key}:{expires}".encode()
-    return hmac.new(_upload_mac_key(), message, hashlib.sha256).hexdigest()
+    return hmac.new(_MOCK_URL_SECRET, message, hashlib.sha256).hexdigest()
 
 
 def sign_mock_url(prefix: str, storage_key: str, expires_in: int) -> str:
@@ -138,33 +130,21 @@ class StorageService:
         safe_filename = "".join(c if c.isalnum() or c in ".-_" else "_" for c in filename)
         return f"{user_id}/{timestamp}/{unique_id}_{safe_filename}"
 
-    def get_upload_url(self, storage_key: str, content_type: str, expires_in: int = 900) -> str:
-        """Signed app URL for the PUT, in mock mode and on R2.
-
-        The browser never receives an R2 presigned PUT. The upload route checks
-        the deleted-account marker before it writes, so a URL issued before an
-        erase cannot leave an object behind. `content_type` is the type the
-        client sends on that PUT; it is not part of the signature.
-        """
-        del content_type
-        return sign_mock_url("/api/files/mock-upload/", storage_key, expires_in)
-
-    def write_upload(self, storage_key: str, content: bytes) -> None:
-        """Store bytes the client PUT to the signed upload URL. Write-once."""
-        if (
-            not storage_key
-            or "\x00" in storage_key
-            or "\\" in storage_key
-            or storage_key.startswith("/")
-            or any(part == ".." for part in storage_key.split("/"))
-        ):
-            raise ValueError("Invalid storage key")
+    def get_upload_url(self, storage_key: str, content_type: str, expires_in: int = PRESIGN_PUT_SECONDS) -> str:
         if self.mock_mode:
-            self.save_file_mock(storage_key, content)
-            return
-        if self.file_exists(storage_key):
-            raise FileExistsError(storage_key)
-        self.s3_client.put_object(Bucket=self.bucket_name, Key=storage_key, Body=content)
+            # Relative URL so the Next.js rewrite (or same-origin API) can proxy it.
+            return sign_mock_url("/api/files/mock-upload/", storage_key, expires_in)
+
+        url = self.s3_client.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": self.bucket_name,
+                "Key": storage_key,
+                "ContentType": content_type,
+            },
+            ExpiresIn=expires_in,
+        )
+        return url
 
     def get_download_url(self, storage_key: str, expires_in: int = 3600) -> str:
         if self.mock_mode:

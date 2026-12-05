@@ -48,7 +48,7 @@ from app.schemas.document import (
     series_override_allowed,
 )
 from app.services.pt_qr import parse_invoice_qr
-from app.services.storage import get_storage_service, MAX_FILE_SIZE
+from app.services.storage import MAX_FILE_SIZE, PRESIGN_PUT_SECONDS, get_storage_service
 from app.services.efatura import (
     EDIT_LOCK_WAIT_SECONDS,
     MATCHED_FIELDS,
@@ -641,7 +641,7 @@ async def get_upload_url(
     return UploadUrlResponse(
         upload_url=upload_url,
         storage_key=storage_key,
-        expires_in=900,
+        expires_in=PRESIGN_PUT_SECONDS,
     )
 
 
