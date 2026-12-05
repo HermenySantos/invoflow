@@ -21,7 +21,7 @@ from sqlalchemy.engine import make_url
 
 
 BACKEND = Path(__file__).resolve().parents[1]
-HEAD = "015_waitlist_signups"
+HEAD = "016_deleted_accounts"
 STAMP = "011_restore_orphaned_efatura"
 BEFORE = "010_series_mismatch_accepted"
 
