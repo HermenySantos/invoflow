@@ -321,13 +321,8 @@ def _is_customer_label(text: str, start: int) -> bool:
 
 
 
-def _nif_prefix_ok(nif: str) -> bool:
-    """45… is a non-resident prefix. Other 4… numbers are not a NIF prefix."""
-    return nif.startswith("45") or nif[0] in "12356789"
-
-
 def _looks_like_nif(nif: str) -> bool:
-    if len(nif) != 9 or not nif.isdigit() or not _nif_prefix_ok(nif):
+    if len(nif) != 9 or not nif.isdigit() or nif[0] not in "12356789":
         return False
     # Mod-11 check digit.
     total = sum(int(digit) * weight for digit, weight in zip(nif[:8], range(9, 1, -1)))

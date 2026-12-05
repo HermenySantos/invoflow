@@ -74,6 +74,17 @@ CORPUS = [
     ("exrnos", f"Loja A\nExrnos Srs.\nNIF: {B}\nTotal 1,00\nNIF {S}", S),
     ("exm0", f"Loja A\nEXM0 SR\nNIF: {B}\nTotal 1,00\nNIF {S}", S),
     ("nipc is the issuer label", f"Loja A\nNIPC: {S}\nCliente: Maria\nNIF: {B}\nTotal 1,00", S),
+    ("45 invoice number alone", "Loja A\nFatura 450000001\nTotal 1", None),
+    ("45 invoice number before the issuer", f"Loja A\nFatura 450000001\n{S}", S),
+    ("45 buyer nif", f"Exmo. Sr.\nMaria\nNIF 451234561\nLoja A\nNIF {S}", S),
+    ("45 value on a QR A field", f"Loja A\nA:451234561*B:{S}", S),
+    ("40 prefix is not a nif", f"Loja A\n{_valid('40000000')}\nTotal 1", None),
+    ("41 prefix is not a nif", f"Loja A\n{_valid('41000000')}\nTotal 1", None),
+    ("seller after a slash is not the buyer", f"Cliente NIF {B} / NIF {S}", S),
+    ("seller after a pipe is not the buyer", f"Cliente NIF {B} | NIF {S}", S),
+    ("seller after a semicolon is not the buyer", f"Cliente NIF {B} ; NIF {S}", S),
+    ("contribuinte label beats an earlier bare number", f"Loja A\n{B}\nContribuinte: {S}\nTotal 1,00", S),
+    ("bare nif keeps a PT prefix", f"Loja A\nPT{S}\nTotal 1,00", S),
 ]
 
 # The 61 layouts from the 3439493 held-out set.
@@ -142,16 +153,26 @@ HELD_OUT = [
 ]
 
 CASES = [("corpus", *item) for item in CORPUS] + [("held-out", *item) for item in HELD_OUT]
+FOLLOW_UP = "main returns the wrong issuer NIF; the follow-up is cursor/issuer-nif-blocks"
+
+
+def _main_misses(text: str, truth: str | None) -> bool:
+    return main_nif(text) != truth
 
 
 @pytest.mark.parametrize("source,name,text,truth", CASES, ids=[f"{source}: {name}" for source, name, _text, _truth in CASES])
 def test_extractor_matches_main(source, name, text, truth):
-    got = extract_portuguese_nif(text)
-    baseline = main_nif(text)
-    assert got == baseline, f"{source} {name}"
-    if baseline != truth:
-        pytest.xfail(f"main returns {baseline}; the follow-up should return {truth}")
-    assert got == truth
+    assert extract_portuguese_nif(text) == main_nif(text), f"{source} {name}"
+
+
+@pytest.mark.xfail(strict=True, reason=FOLLOW_UP)
+@pytest.mark.parametrize(
+    "source,name,text,truth",
+    [item for item in CASES if _main_misses(item[2], item[3])],
+    ids=[f"{source}: {name}" for source, name, text, truth in CASES if _main_misses(text, truth)],
+)
+def test_main_misses_this_issuer(source, name, text, truth):
+    assert extract_portuguese_nif(text) == truth, f"{source} {name}"
 
 
 TEXT_DUMPS = {
@@ -221,25 +242,49 @@ NIPC 509442013
 
 @pytest.mark.parametrize("name", list(TEXT_DUMPS))
 def test_repro_text_dump_matches_main(name):
+    _truth, text = TEXT_DUMPS[name]
+    assert extract_portuguese_nif(text) == main_nif(text), name
+
+
+@pytest.mark.xfail(strict=True, reason=FOLLOW_UP)
+@pytest.mark.parametrize(
+    "name",
+    [name for name, (truth, text) in TEXT_DUMPS.items() if main_nif(text) != truth],
+)
+def test_main_misses_this_text_dump(name):
     truth, text = TEXT_DUMPS[name]
-    got = extract_portuguese_nif(text)
-    baseline = main_nif(text)
-    assert got == baseline, name
-    if baseline != truth:
-        pytest.xfail(f"main returns {baseline}; the follow-up should return {truth}")
-    assert got == truth
+    assert extract_portuguese_nif(text) == truth, name
+
+
+PNGS = ["lastnif.png", "srjoao.png", "exmosenhor.png", "b2b_nipc.png", "b2b_contrib.png", "footer_sw.png"]
+
+
+def _png_text(name: str) -> str | None:
+    tesseract = shutil.which("tesseract")
+    if not tesseract or not (FOLDER / name).exists():
+        return None
+    return subprocess.check_output([tesseract, str(FOLDER / name), "stdout", "-l", "por"], text=True)
+
+
+_PNG_TEXT = {name: _png_text(name) for name in PNGS}
 
 
 @pytest.mark.ocr_corpus
-@pytest.mark.parametrize("name", ["lastnif.png", "srjoao.png", "exmosenhor.png", "b2b_nipc.png", "b2b_contrib.png", "footer_sw.png"])
+@pytest.mark.parametrize("name", PNGS)
 def test_repro_png_matches_main(name):
-    tesseract = shutil.which("tesseract")
-    if not tesseract:
+    text = _PNG_TEXT[name]
+    if text is None:
         pytest.skip("tesseract not installed")
-    text = subprocess.check_output([tesseract, str(FOLDER / name), "stdout", "-l", "por"], text=True)
-    got = extract_portuguese_nif(text)
-    baseline = main_nif(text)
-    assert got == baseline, name
-    if baseline != "503504564":
-        pytest.xfail(f"main returns {baseline}; the follow-up should return 503504564")
-    assert got == "503504564"
+    assert extract_portuguese_nif(text) == main_nif(text), name
+
+
+@pytest.mark.ocr_corpus
+@pytest.mark.xfail(strict=True, reason=FOLLOW_UP)
+@pytest.mark.parametrize(
+    "name",
+    [name for name, text in _PNG_TEXT.items() if text is not None and main_nif(text) != "503504564"],
+)
+def test_main_misses_this_png(name):
+    text = _PNG_TEXT[name]
+    assert text is not None
+    assert extract_portuguese_nif(text) == "503504564", name
