@@ -44,21 +44,29 @@ function SettingsContent() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [accountDeleted, setAccountDeleted] = useState(false);
+  const [accountStatus, setAccountStatus] = useState<'pending' | 'active' | 'deleted'>('pending');
   const exportWait = useRetryCountdown();
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
 
   useEffect(() => {
     let cancelled = false;
-    api.getDocuments({ page_size: 1 }).catch((err) => {
-      const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
-      if (!cancelled && gone) setAccountDeleted(true);
-    });
+    api.getDocuments({ page_size: 1 }).then(
+      () => {
+        if (!cancelled) setAccountStatus((status) => (status === 'pending' ? 'active' : status));
+      },
+      (err) => {
+        const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+        if (!cancelled) setAccountStatus((status) => (status === 'deleted' ? status : gone ? 'deleted' : 'active'));
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const accountDeleted = accountStatus === 'deleted';
+  const accountReady = accountStatus !== 'pending';
 
   const exportData = async () => {
     setExporting(true);
@@ -73,7 +81,7 @@ function SettingsContent() {
       } else {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
         if (gone) {
-          setAccountDeleted(true);
+          setAccountStatus('deleted');
           setExportError(null);
         } else {
           setExportError(EXPORT_FAILED);
@@ -103,7 +111,7 @@ function SettingsContent() {
           </div>
         </dl>
 
-        {!accountDeleted && (
+        {accountReady && !accountDeleted && (
           <button
             type="button"
             onClick={() => setConfirmSignOut(true)}
@@ -121,7 +129,7 @@ function SettingsContent() {
         <p className="text-sm text-[var(--ff-text-muted)]">contacto@invoflow.pt</p>
       </section>
 
-      {!accountDeleted && (
+      {accountReady && !accountDeleted && (
       <section aria-labelledby="data-heading">
         <h2 id="data-heading" className="sr-only">
           Dados
@@ -181,12 +189,14 @@ function SettingsContent() {
 
       {accountDeleted ? (
         <section aria-labelledby="settings-deleted-message" className="border-t border-[var(--ff-border)] pt-6">
-          <h2 id="settings-deleted-message" role="alert" className="text-sm font-semibold text-[var(--ff-text)]">
-            {ACCOUNT_DELETED_TEXT}
-          </h2>
-          <SignOutSessionButton describedBy="settings-deleted-message" />
+          <div role="alert">
+            <h2 id="settings-deleted-message" className="text-sm font-semibold text-[var(--ff-text)]">
+              {ACCOUNT_DELETED_TEXT}
+            </h2>
+            <SignOutSessionButton describedBy="settings-deleted-message" />
+          </div>
         </section>
-      ) : (
+      ) : accountReady ? (
         <section aria-labelledby="danger-heading" className="border-t border-[var(--ff-border)] pt-6">
           <h2 id="danger-heading" className="text-sm font-semibold text-[var(--ff-danger)]">
             Zona de perigo
@@ -199,7 +209,7 @@ function SettingsContent() {
             Eliminar conta
           </button>
         </section>
-      )}
+      ) : null}
 
       {confirmSignOut && (
         <SignOutConfirm onCancel={() => setConfirmSignOut(false)} onConfirm={() => signOut('/')} />

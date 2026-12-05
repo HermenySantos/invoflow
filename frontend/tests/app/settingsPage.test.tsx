@@ -59,7 +59,7 @@ describe('/settings', () => {
     expect(screen.getByText('ana@empresa.pt')).toBeInTheDocument();
     expect(screen.queryByText('Nome')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Zona de perigo' })).toHaveClass('text-sm', 'font-semibold');
+    expect(await screen.findByRole('heading', { name: 'Zona de perigo' })).toHaveClass('text-sm', 'font-semibold');
     const feedback = screen.getByRole('link', { name: 'Enviar comentários' });
     expect(feedback).toHaveAttribute(
       'href',
@@ -209,7 +209,17 @@ describe('Exportar os meus dados', () => {
 
   it('is enabled, describes the archive, and stays busy until the ZIP arrives, then downloads it', async () => {
     let resolve!: (r: Response) => void;
-    vi.mocked(global.fetch).mockReturnValue(new Promise<Response>((r) => (resolve = r)));
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((r) => (resolve = r));
+    });
     signInDemo();
     renderSettings();
 
@@ -260,7 +270,74 @@ describe('Exportar os meus dados', () => {
     const signOut = screen.getAllByRole('button', { name: 'Terminar sessão' });
     expect(signOut).toHaveLength(1);
     expect(signOut[0]).toHaveAttribute('aria-describedby', 'settings-deleted-message');
-    expect(document.getElementById('settings-deleted-message')).toHaveTextContent('A sua conta foi eliminada.');
+    const message = document.getElementById('settings-deleted-message');
+    expect(message).toHaveTextContent('A sua conta foi eliminada.');
+    expect(message).not.toHaveAttribute('role', 'alert');
+    expect(message?.closest('[role="alert"]')).toBe(alert);
+    expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument();
+  });
+
+  it('keeps export, delete and sign-out hidden until the account check settles', async () => {
+    let resolve!: (r: Response) => void;
+    vi.mocked(global.fetch).mockReturnValue(new Promise<Response>((r) => (resolve = r)));
+    signInDemo();
+    renderSettings();
+
+    expect(await screen.findByText('ana@empresa.pt')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Terminar sessão' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolve(
+        new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    expect(await screen.findByRole('button', { name: 'Exportar os meus dados' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Eliminar conta' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+  });
+
+  it('shows the normal page when the account check fails', async () => {
+    vi.mocked(global.fetch).mockRejectedValue(new Error('offline'));
+    signInDemo();
+    renderSettings();
+
+    expect(await screen.findByRole('button', { name: 'Eliminar conta' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exportar os meus dados' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+    expect(screen.queryByText('A sua conta foi eliminada.')).not.toBeInTheDocument();
+  });
+
+  it('shows the deleted account once when the export is refused', async () => {
+    vi.mocked(global.fetch).mockImplementation((url) => {
+      if (String(url).includes('/documents')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ documents: [], total: 0, page: 1, page_size: 1, has_more: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 410 }));
+    });
+    signInDemo();
+    renderSettings();
+
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
+    await act(async () => {
+      fireEvent.click(exportButton);
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert).toHaveTextContent('A sua conta foi eliminada.');
+    expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exportar os meus dados' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
   });
 
   it('shows an error toast when the export fails, and clears it on Fechar', async () => {
@@ -368,8 +445,9 @@ describe('Exportar os meus dados', () => {
     signInDemo();
     renderSettings();
 
+    const exportButton = await screen.findByRole('button', { name: 'Exportar os meus dados' });
     await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Exportar os meus dados' }));
+      fireEvent.click(exportButton);
     });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível exportar os seus dados. Tente novamente.');

@@ -59,6 +59,7 @@ describe('ScanReceipt upload errors', () => {
     const upload = screen.getByRole('button', { name: 'Carregar' });
     expect(upload).toBeDisabled();
     const signOut = screen.getByRole('button', { name: 'Terminar sessão' });
+    expect(document.getElementById('upload-deleted-message')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     expect(signOut).toHaveAttribute('aria-describedby', 'upload-deleted-message');
     await waitFor(() => expect(document.activeElement).toBe(signOut));
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
@@ -90,6 +91,7 @@ describe('ScanReceipt upload errors', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     const signOut = await screen.findByRole('button', { name: 'Terminar sessão' });
     expect(screen.getByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(document.getElementById('upload-deleted-message')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     expect(signOut).toHaveAttribute('aria-describedby', 'upload-deleted-message');
     await waitFor(() => expect(document.activeElement).toBe(signOut));
   });

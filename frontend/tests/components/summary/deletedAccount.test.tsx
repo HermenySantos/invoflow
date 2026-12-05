@@ -40,6 +40,8 @@ describe('summary when the account is gone', () => {
     const alert = await screen.findByRole('alert');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(alert).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(document.getElementById('summary-deleted-message')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toHaveAttribute('aria-describedby', 'summary-deleted-message');
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
   });

@@ -234,6 +234,8 @@ describe('receipt page gate 7', () => {
     const alert = await screen.findByRole('alert');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(alert).toHaveTextContent('A sua conta foi eliminada.');
+    expect(document.getElementById('receipt-deleted-message')).toHaveTextContent('A sua conta foi eliminada.');
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toHaveAttribute('aria-describedby', 'receipt-deleted-message');
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tentar de novo' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remover recibo' })).not.toBeInTheDocument();
