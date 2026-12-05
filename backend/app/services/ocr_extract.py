@@ -45,7 +45,7 @@ _BUYER_HEADER = re.compile(
     r"|^contribuinte cliente\b"
     r"|^contribuinte\s*$"
     r"|^exm[oa]s?(?:\s+(?:srs?|sras?|senhor(?:es)?|senhoras?|clientes?))?(?:\s+\S+){0,4}\s*$"
-    r"|^sra?\s+[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ][\w'’-]+\s+[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ]"
+    r"|^sra?\s+[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ][\w'’.-]*"
 )
 _BUYER_FOOTER = re.compile(r"(?i)obrigad|bem[\s-]?vind")
 _BUYER_WINDOW = 4
@@ -306,6 +306,11 @@ def extract_portuguese_nif(text: str) -> Optional[str]:
     if not text:
         return None
     customer_nifs = _buyer_block_nifs(text)
+    # A seller label (Contribuinte n.º, NIF emitente, NIPC) is the issuer even
+    # when the buyer's NIF is the last one on the page.
+    for nif in _seller_labelled_nifs(text):
+        if nif not in customer_nifs:
+            return nif
     vendor_nif: Optional[str] = None
     for labeled in NIF_LABELED.finditer(text):
         digits = re.sub(r"\D", "", labeled.group(1))
@@ -380,6 +385,22 @@ def _nifs_on_line(line: str) -> list[str]:
     return []
 
 
+def _seller_labelled_nifs(text: str) -> list[str]:
+    """NIFs named as the issuer on the same line: Contribuinte, NIF emitente, NIPC."""
+    found: list[str] = []
+    for line in text.splitlines():
+        for match in NIF_BARE.finditer(line):
+            digits = match.group(1)
+            if not _looks_like_nif(digits):
+                continue
+            before = _normalise_buyer_line(line[: match.start()])
+            if re.search(r"(?i)cliente|adquirente|consumidor", before):
+                continue
+            if re.search(r"(?i)\b(?:contribuinte|emitente|fornecedor|vendedor|nipc)\b", before):
+                found.append(digits)
+    return found
+
+
 def _buyer_block_nifs(text: str) -> set[str]:
     """A buyer heading claims only a NIF a few lines below it, before the issuer.
 
@@ -388,10 +409,13 @@ def _buyer_block_nifs(text: str) -> set[str]:
     """
     lines = [raw.strip() for raw in text.splitlines()]
     customer: set[str] = set()
+    claimed_order: list[str] = []
+    seen: list[str] = []
     for index, line in enumerate(lines):
         nifs = _nifs_on_line(line)
         if not nifs:
             continue
+        seen.extend(nifs)
         window = lines[max(0, index - _BUYER_WINDOW) : index]
         claimed = False
         for previous in reversed(window):
@@ -402,16 +426,22 @@ def _buyer_block_nifs(text: str) -> set[str]:
                 break
         if claimed:
             customer.update(nifs)
+            claimed_order.extend(nifs)
     if not customer:
         return set()
-    # The last NIF on the page is the issuer's when the block never held its own.
-    last = None
-    for line in reversed(lines):
-        found = _nifs_on_line(line)
-        if found:
-            last = found[-1]
-            break
-    return {nif for nif in customer if nif != last}
+    # "Sr. Frango Churrasqueira" then a real "Sr. João Silva": the earlier
+    # line is the shop, and only the later heading's NIF is the buyer's.
+    distinct = list(dict.fromkeys(claimed_order))
+    if len(distinct) > 1:
+        customer = {distinct[-1]}
+    # A labelled issuer, or any earlier NIF, is the issuer. The buyer's NIF
+    # stays a buyer even when it is the last number on the page.
+    if any(nif not in customer for nif in _seller_labelled_nifs(text)):
+        return customer
+    if any(nif not in customer for nif in seen):
+        return customer
+    # The heading held the only NIF on the page, so that NIF is the issuer's.
+    return set()
 
 
 def _is_seller_clause(line: str, start: int) -> bool:

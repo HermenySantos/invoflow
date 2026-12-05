@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -288,9 +290,49 @@ def test_exmo_senhor_and_a_name_on_the_same_line_are_the_buyer():
     assert extract_portuguese_nif("Exrnos Srs.\nNIF: 123456789\nNIF: 123456002") == "123456002"
 
 
+def test_a_buyer_nif_that_is_last_is_not_the_issuer():
+    seller, buyer = "503504564", "123456789"
+    probes = {
+        "Contribuinte n.º / Cliente": f"Loja A\nContribuinte n.º {seller}\nCliente: Maria\nNIF: {buyer}\nTotal 1,00",
+        "Contribuinte n.º / Cliente, no total": f"Loja A\nContribuinte n.º {seller}\nCliente: Maria\nNIF: {buyer}",
+        "bare seller NIF / Cliente": f"Loja A\n{seller}\nCliente: Maria\nNIF: {buyer}\nTotal 1,00",
+        "NIF emitente / Adquirente": f"Loja A\nNIF emitente: {seller}\nAdquirente\nMaria\nNIF: {buyer}",
+        "Contribuinte n.º / Sr. João Silva": f"Loja A\nContribuinte n.º {seller}\nSr. João Silva\nNIF: {buyer}\nTotal 1,00",
+        "Contribuinte n.º / Para": f"Loja A\nContribuinte n.º {seller}\nPara: Maria\nNIF: {buyer}",
+        "Contribuinte n.º / consumidor final": f"Loja A\nContribuinte n.º {seller}\nCliente: Consumidor final\nNIF: 999999990\nTotal 1,00",
+        "lastnif.png": (
+            "Loja Azul\n\nRua X 1, 4000-100 Porto\n"
+            f"Contribuinte n.º {seller}\nFatura simplificada FS 2026/9\n"
+            f"Total: 8,00 EUR\n\nCliente: Maria Sousa\n\nNIF: {buyer}"
+        ),
+        "srjoao.png": (
+            "Sr. Frango Churrasqueira\nAv. Central 1\n\n"
+            f"NIF: {seller}\n\nSr. João Silva\n\nNIF: {buyer}\n\nTotal: 9,90 EUR"
+        ),
+    }
+    for name, text in probes.items():
+        assert extract_portuguese_nif(text) == seller, name
+
+
+@pytest.mark.ocr_corpus
+def test_lastnif_and_srjoao_images_keep_the_issuer_nif():
+    tesseract = shutil.which("tesseract")
+    if not tesseract:
+        pytest.skip("tesseract not installed")
+    folder = Path(__file__).parent / "fixtures"
+    for name in ("lastnif.png", "srjoao.png"):
+        text = subprocess.check_output(
+            [tesseract, str(folder / name), "stdout", "-l", "por"],
+            text=True,
+        )
+        assert extract_portuguese_nif(text) == "503504564", name
+
+
 def test_a_heading_with_no_buyer_nif_keeps_the_issuer():
     assert extract_portuguese_nif("Cliente\n\nCafe Exemplo\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo. Sr.\nCafe Exemplo\nNIF: 123456002") == "123456002"
     assert extract_portuguese_nif("Exmo. Sr.\nNIF: 123456780\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Cliente: Maria\nNIF: 123456780\nNIF: 123456002") == "123456002"
 
 
 def test_a_thank_you_line_does_not_hide_the_issuer_nif():

@@ -56,8 +56,29 @@ describe('ScanReceipt upload errors', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Carregar' })).toBeDisabled();
+    const upload = screen.getByRole('button', { name: 'Carregar' });
+    expect(upload).toBeDisabled();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Terminar sessão' }));
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
+
+    const callsBefore = vi.mocked(api.uploadFile).mock.calls.length;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([4, 5, 6])], 'outra.jpg', { type: 'image/jpeg' })] },
+    });
+    expect(upload).toBeDisabled();
+    expect(vi.mocked(api.uploadFile).mock.calls.length).toBe(callsBefore);
+  });
+
+  it('shows the format message when the chosen file is not an image or a PDF', async () => {
+    render(<ScanReceipt />);
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(['nota'], 'nota.txt', { type: 'text/plain' })] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Escolha uma imagem ou PDF.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
   it('keeps the generic message when the upload fails for another reason', async () => {

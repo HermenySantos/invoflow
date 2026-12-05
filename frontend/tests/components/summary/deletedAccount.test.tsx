@@ -60,6 +60,6 @@ describe('summary when the account is gone', () => {
     );
     const alert = await screen.findByRole('alert');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
-    expect(alert).toHaveTextContent('Não foi possível carregar o resumo.');
+    expect(alert.textContent?.replace('Tentar novamente', '')).toMatch(/Não foi possível carregar o resumo\.$/);
   });
 });

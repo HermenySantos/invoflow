@@ -24,6 +24,7 @@ export function ScanReceipt() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const accountDeleted = useRef(false);
   const uploadWait = useRetryCountdown();
 
   useEffect(() => {
@@ -41,9 +42,16 @@ export function ScanReceipt() {
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (accountDeleted.current) {
+      e.target.value = '';
+      setError(ACCOUNT_DELETED_TEXT);
+      setState('error');
+      return;
+    }
 
     if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
       setError('Escolha uma imagem ou PDF.');
+      setState('idle');
       return;
     }
 
@@ -93,6 +101,7 @@ export function ScanReceipt() {
           : '';
       const status =
         typeof err === 'object' && err !== null && 'status' in err ? Number(err.status) : 0;
+      if (status === 410) accountDeleted.current = true;
       setError(
         status === 410
           ? ACCOUNT_DELETED_TEXT
@@ -140,6 +149,11 @@ export function ScanReceipt() {
       <div className="space-y-4">
         {state === 'idle' ? (
           <>
+            {error && (
+              <div className="card p-3 bg-red-50 border-red-200" role="alert">
+                <p className="text-sm text-red-700">{error}</p>
+              </div>
+            )}
             {/* On a short screen (phone in landscape) the tile is a row, so it and 'Carregar PDF ou foto' fit above the nav */}
             <button
               onClick={() => cameraInputRef.current?.click()}
@@ -185,7 +199,7 @@ export function ScanReceipt() {
             {error && (
               <div className="card p-3 bg-red-50 border-red-200" role="alert">
                 <p className="text-sm text-red-700">{error}</p>
-                {error === ACCOUNT_DELETED_TEXT ? <SignOutSessionButton /> : null}
+                {error === ACCOUNT_DELETED_TEXT ? <SignOutSessionButton autoFocus /> : null}
               </div>
             )}
           </>
@@ -223,7 +237,7 @@ export function ScanReceipt() {
                 </button>
                 <button
                   ref={uploadButtonRef}
-                  disabled={error === ACCOUNT_DELETED_TEXT}
+                  disabled={error === ACCOUNT_DELETED_TEXT || accountDeleted.current}
                   {...softDisabled(state === 'uploading' || uploadWait.seconds !== null)}
                   onClick={handleUpload}
                   aria-describedby={state === 'preview' ? 'upload-ready-hint' : undefined}

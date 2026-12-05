@@ -117,6 +117,7 @@ describe('/settings', () => {
   });
 
   it('keeps account deletion on step 1 unless NEXT_PUBLIC_ACCOUNT_DELETE=1', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '');
     signInDemo();
     renderSettings();
 
@@ -378,6 +379,7 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
   });
 
   it('stays at step 1 with the flag off, even with an API', () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '');
     render(<DeleteAccountSheet onClose={vi.fn()} onDelete={vi.fn()} onDeleted={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Continuar' })).toBeDisabled();
   });

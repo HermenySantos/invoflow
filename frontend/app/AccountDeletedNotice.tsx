@@ -7,10 +7,20 @@ import { useAuth } from '@/components/providers/AuthProvider';
 export const ACCOUNT_DELETED_TEXT = 'A sua conta foi eliminada.';
 export const ACCOUNT_DELETED_KEY = 'invoflow-conta-eliminada';
 
-export function SignOutSessionButton({ className = 'btn-secondary btn-md mt-4 min-h-11' }: { className?: string }) {
+export function SignOutSessionButton({
+  className = 'btn-secondary btn-md mt-4 min-h-11',
+  autoFocus = false,
+}: {
+  className?: string;
+  autoFocus?: boolean;
+}) {
   const { signOut } = useAuth();
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (autoFocus) ref.current?.focus();
+  }, [autoFocus]);
   return (
-    <button type="button" onClick={() => signOut('/')} className={className}>
+    <button ref={ref} type="button" onClick={() => signOut('/')} className={className}>
       Terminar sessão
     </button>
   );
@@ -33,9 +43,19 @@ export function AccountDeletedNotice() {
   }, []);
 
   useEffect(() => {
-    if (!show || replaced.current) return;
-    sessionStorage.removeItem(ACCOUNT_DELETED_KEY);
-    if (params.get('conta') === 'eliminada') {
+    if (replaced.current) return;
+    const spoof = params.get('conta') === 'eliminada';
+    if (show) {
+      sessionStorage.removeItem(ACCOUNT_DELETED_KEY);
+      if (spoof) {
+        replaced.current = true;
+        router.replace('/');
+      }
+      return;
+    }
+    // A query with no marker is a spoof. Clean it, and do not touch the frame
+    // that is still waiting to show a real deletion.
+    if (spoof && sessionStorage.getItem(ACCOUNT_DELETED_KEY) !== '1') {
       replaced.current = true;
       router.replace('/');
     }
