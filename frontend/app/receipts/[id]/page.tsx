@@ -15,7 +15,6 @@ import { EFATURA_COPY_BUTTON, EFATURA_FIGURES_COPIED, efaturaLinkWarning } from 
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
-import { RateLimitButtonText } from '@/components/RateLimitButtonText';
 import { requestScrollRestore } from '@/lib/mainScroll';
 import { 
   getExpenseCategoryInfo,
@@ -656,9 +655,7 @@ export default function ReceiptDetailPage() {
      select on a ready+unclassified receipt, or a series-mismatch notice. */
   const totalHasGap =
     !!document &&
-    (document.status !== 'ready' ||
-      confirmSeriesMismatch ||
-      !isConcreteDocumentType(document.document_type));
+    (document.status !== 'ready' || !isConcreteDocumentType(document.document_type));
   const detailColumns = !!document && !isLoading;
   /* The skeleton uses the same tracks, so the form does not jump when the receipt arrives. */
   const desktopColumns = isLoading || detailColumns;
@@ -747,7 +744,7 @@ export default function ReceiptDetailPage() {
           <div className="card overflow-hidden lg:min-w-[320px]">
             <div
               data-testid="receipt-image-frame"
-              className="aspect-[4/3] w-full bg-gray-100 lg:w-full lg:max-h-[calc(100dvh-8rem)] lg:min-h-[180px] lg:min-w-[320px] lg:[aspect-ratio:var(--receipt-image-aspect,3/4)]"
+              className="relative aspect-[4/3] w-full bg-gray-100 lg:w-full lg:max-h-[calc(100dvh-8rem)] lg:min-h-[180px] lg:min-w-[320px] lg:[aspect-ratio:var(--receipt-image-aspect,3/4)]"
               style={{ '--receipt-image-aspect': imageAspect ? String(imageAspect) : '3 / 4' } as CSSProperties}
             >
               {document ? (
@@ -760,7 +757,13 @@ export default function ReceiptDetailPage() {
                   className="h-full w-full"
                 />
               ) : (
-                <div className="h-full w-full animate-pulse bg-gray-200" />
+                <div className="relative h-full w-full animate-pulse bg-gray-200">
+                  <div
+                    aria-hidden="true"
+                    data-testid="receipt-zoom-toolbar"
+                    className="absolute bottom-3 right-3 h-11 w-[9.5rem] rounded-lg"
+                  />
+                </div>
               )}
             </div>
           </div>
@@ -786,9 +789,9 @@ export default function ReceiptDetailPage() {
         ) : document ? (
           <>
             {/* Validation Warnings Banner */}
-            {document.validation_warnings && document.validation_warnings.length > 0 && (
+            {document.validation_warnings && document.validation_warnings.some((w) => w.code !== 'series_mismatch') && (
               <div className="space-y-2">
-                {document.validation_warnings.map((w, i) => {
+                {document.validation_warnings.filter((w) => w.code !== 'series_mismatch').map((w, i) => {
                   const severityStyles = {
                     error: 'bg-red-50 border-red-300 text-red-800',
                     warning: 'bg-amber-50 border-amber-300 text-amber-800',
@@ -953,7 +956,27 @@ export default function ReceiptDetailPage() {
                     value={editData.invoice_number}
                     onChange={(e) => setEditData(d => ({ ...d, invoice_number: e.target.value }))}
                     className="input"
+                    aria-describedby={editSeriesMismatch ? 'series-mismatch' : undefined}
                   />
+                  {editSeriesMismatch ? (
+                    <>
+                      <p id="series-mismatch" className="mt-1 text-sm text-red-700">{SERIES_MISMATCH_DETAIL}</p>
+                      {editCanOverride ? (
+                        <>
+                          <p className="mt-1 text-sm text-amber-800">{SERIES_OVERRIDE_WARNING}</p>
+                          <label className="mt-1 flex min-h-11 items-start gap-2 text-sm text-gray-800 lg:min-h-0">
+                            <input
+                              type="checkbox"
+                              className="mt-1"
+                              checked={acceptSeriesMismatch}
+                              onChange={(event) => setAcceptSeriesMismatch(event.target.checked)}
+                            />
+                            <span>{PRINTED_PAIR_LABEL}</span>
+                          </label>
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
                   {document.suggested_invoice_number && document.document_type === 'unclassified' ? (
                     <p className="mt-1 text-sm text-[var(--ff-text-muted)]">
                       Sugestão de n.º {document.suggested_invoice_number}
@@ -1069,6 +1092,9 @@ export default function ReceiptDetailPage() {
                             ? `N.º ${document.invoice_number}`
                             : `Sugestão de n.º ${document.suggested_invoice_number}`}
                         </p>
+                      ) : null}
+                      {confirmSeriesMismatch ? (
+                        <p id="series-mismatch" className="text-sm text-red-700">{SERIES_MISMATCH_DETAIL}</p>
                       ) : null}
                     </div>
                   </div>
@@ -1359,25 +1385,6 @@ export default function ReceiptDetailPage() {
             )}
             {isEditing ? (
               <>
-              {editSeriesMismatch ? (
-                <div className="mb-3 space-y-2">
-                  <p className="text-sm text-red-700">{SERIES_MISMATCH_DETAIL}</p>
-                  {editCanOverride ? (
-                    <>
-                      <p className="text-sm text-amber-800">{SERIES_OVERRIDE_WARNING}</p>
-                      <label className="flex min-h-11 items-start gap-2 text-sm text-gray-800 lg:min-h-0">
-                        <input
-                          type="checkbox"
-                          className="mt-1"
-                          checked={acceptSeriesMismatch}
-                          onChange={(event) => setAcceptSeriesMismatch(event.target.checked)}
-                        />
-                        <span>{PRINTED_PAIR_LABEL}</span>
-                      </label>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
               <button
                 {...softDisabled(isSaving || saveWait.seconds !== null)}
                 onClick={handleSaveEdit}
@@ -1389,8 +1396,6 @@ export default function ReceiptDetailPage() {
                     <Loader2 className="w-5 h-5 animate-spin" />
                     A guardar...
                   </>
-                ) : saveWait.seconds !== null ? (
-                  <RateLimitButtonText />
                 ) : (
                   <>
                     <CheckCircle className="w-5 h-5" />
@@ -1449,23 +1454,18 @@ export default function ReceiptDetailPage() {
                   </p>
                 </div>
               ) : null}
-              {confirmSeriesMismatch ? (
+              {document.status !== 'ready' && confirmSeriesMismatch && confirmCanOverride ? (
                 <div className="mb-3 space-y-2">
-                  <p className="text-sm text-red-700">{SERIES_MISMATCH_DETAIL}</p>
-                  {confirmCanOverride ? (
-                    <>
-                      <p className="text-sm text-amber-800">{SERIES_OVERRIDE_WARNING}</p>
-                      <label className="flex min-h-11 items-start gap-2 text-sm text-gray-800 lg:min-h-0">
-                        <input
-                          type="checkbox"
-                          className="mt-1"
-                          checked={acceptSeriesMismatch}
-                          onChange={(event) => setAcceptSeriesMismatch(event.target.checked)}
-                        />
-                        <span>{PRINTED_PAIR_LABEL}</span>
-                      </label>
-                    </>
-                  ) : null}
+                  <p className="text-sm text-amber-800">{SERIES_OVERRIDE_WARNING}</p>
+                  <label className="flex min-h-11 items-start gap-2 text-sm text-gray-800 lg:min-h-0">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={acceptSeriesMismatch}
+                      onChange={(event) => setAcceptSeriesMismatch(event.target.checked)}
+                    />
+                    <span>{PRINTED_PAIR_LABEL}</span>
+                  </label>
                 </div>
               ) : null}
               {document.status !== 'ready' ? (
@@ -1481,8 +1481,6 @@ export default function ReceiptDetailPage() {
                       <Loader2 className="w-5 h-5 animate-spin" />
                       A guardar...
                     </>
-                  ) : saveWait.seconds !== null ? (
-                    <RateLimitButtonText />
                   ) : (
                     <>
                       <CheckCircle className="w-5 h-5" />
@@ -1505,7 +1503,7 @@ export default function ReceiptDetailPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="category-picker-title"
-            className="bg-white rounded-t-2xl shadow-xl w-full max-w-lg animate-in slide-in-from-bottom duration-200 max-h-[70vh] flex flex-col"
+            className="bg-white rounded-t-2xl shadow-xl w-full max-w-lg max-h-[70vh] flex flex-col"
           >
             <div className="flex items-center justify-between p-4 border-b border-gray-100">
               <h2 id="category-picker-title" className="text-lg font-semibold text-gray-900">Categoria</h2>
@@ -1553,7 +1551,7 @@ export default function ReceiptDetailPage() {
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="delete-modal-title"
-            className="bg-white rounded-t-2xl sm:rounded-2xl shadow-xl w-full max-w-sm p-6 animate-in slide-in-from-bottom sm:zoom-in duration-200"
+            className="bg-white rounded-t-2xl sm:rounded-2xl shadow-xl w-full max-w-sm p-6"
           >
             <div className="flex items-center justify-between mb-4">
               <h2 id="delete-modal-title" className="text-lg font-semibold text-gray-900">Remover recibo</h2>

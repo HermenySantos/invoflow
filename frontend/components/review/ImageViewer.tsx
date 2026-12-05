@@ -275,7 +275,7 @@ export function ImageViewer({
         alt={alt}
         onLoad={handleImageLoad}
         onError={handleImageError}
-        className={`w-full h-full object-contain transition-transform duration-200 ${isLoading || hasError ? 'invisible' : ''}`}
+        className={`w-full h-full object-contain transition-transform duration-200 motion-reduce:transition-none ${isLoading || hasError ? 'invisible' : ''}`}
         style={{
           transform: `scale(${zoom}) translate(${position.x / zoom}px, ${position.y / zoom}px)`,
           transformOrigin: 'center center',
@@ -284,7 +284,10 @@ export function ImageViewer({
       />
 
       {/* Zoom controls */}
-      <div className="absolute bottom-3 right-3 flex items-center gap-1 bg-black/60 backdrop-blur-sm rounded-lg p-1">
+      <div
+        data-testid="receipt-zoom-toolbar"
+        className="absolute bottom-3 right-3 flex h-11 w-[9.5rem] items-center gap-1 rounded-lg bg-black/60 p-1 backdrop-blur-sm"
+      >
         <button
           onClick={(e) => { e.stopPropagation(); handleZoomOut(); }}
           disabled={zoomIndex === MIN_ZOOM}

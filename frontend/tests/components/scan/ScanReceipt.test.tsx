@@ -13,7 +13,6 @@ vi.mock('@/lib/api', () => ({
 import { ScanReceipt } from '@/components/scan/ScanReceipt';
 import { api } from '@/lib/api';
 import { expectEmptyRegion, expectRegionSays, getRateLimitRegion } from '../../rateLimitRegion';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { expectAvailable, expectCountingDown } from '../../softDisabled';
 
 const FORMAT_MESSAGE =
@@ -208,7 +207,7 @@ describe('ScanReceipt when the upload is rate limited (429)', () => {
     // The file is still selected: its preview stays and no reselect is needed.
     expect(screen.getByRole('img', { name: 'Pré-visualização' })).toBeInTheDocument();
 
-    const button = screen.getByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+    const button = screen.getByRole('button', { name: 'Carregar' });
     expect(button).toBe(upload);
     expectCountingDown(button, 3);
     expect(notice).not.toContainElement(button);
@@ -218,7 +217,9 @@ describe('ScanReceipt when the upload is rate limited (429)', () => {
     expectCountingDown(button, 2);
     expect(screen.getByRole('status')).toBe(notice);
     expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
-    expect(screen.getByTestId('rate-limit-countdown')).toHaveTextContent('Pode tentar novamente daqui a 2 segundos.');
+    expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+      'Pode tentar novamente daqui a 2 segundos.',
+    );
 
     act(() => vi.advanceTimersByTime(1000));
     expectCountingDown(button, 1);

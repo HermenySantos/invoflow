@@ -151,6 +151,7 @@ describe('receipt page on a phone', () => {
     const frame = screen.getByTestId('receipt-image-frame');
     expect(frame).toHaveClass('aspect-[4/3]', 'lg:min-w-[320px]', 'lg:min-h-[180px]', 'lg:max-h-[calc(100dvh-8rem)]');
     expect(form.querySelector('.lg\\:hidden')).toBeNull();
+    expect(screen.getByTestId('receipt-zoom-toolbar')).toHaveClass('h-11', 'w-[9.5rem]');
     const skeleton = screen.getByTestId('receipt-detail-skeleton');
     expect(skeleton.querySelectorAll('.h-10.w-10')).toHaveLength(4);
     expect(skeleton.querySelector('[data-slot="category"]')).toHaveClass('h-12', 'rounded-xl');

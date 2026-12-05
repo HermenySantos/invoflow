@@ -320,15 +320,22 @@ describe('receipt page gate 7', () => {
     expect(screen.getByRole('button', { name: 'Editar dados' })).toBeInTheDocument();
   });
 
-  it('keeps mb-3 under Total when a ready receipt shows the series mismatch', async () => {
+  it('shows the series mismatch once under the number on a ready receipt, with no dead checkbox', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(
-      receipt({ status: 'ready', document_type: 'FT', invoice_number: 'NC A/5' }),
+      receipt({ status: 'ready', document_type: 'FT', invoice_number: 'FR A/5' }),
     );
     renderPage();
-    expect(await screen.findByText(SERIES_MISMATCH_DETAIL)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Está correto' })).not.toBeInTheDocument();
-    const total = screen.getAllByText('Total').find((el) => el.tagName === 'DT');
-    expect(total?.parentElement).toHaveClass('mb-3');
+    expect(await screen.findByRole('button', { name: 'Editar dados' })).toBeInTheDocument();
+    expect(screen.getAllByText(SERIES_MISMATCH_DETAIL)).toHaveLength(1);
+    expect(document.getElementById('series-mismatch')).toBeTruthy();
+    expect(screen.queryByLabelText(/Confirmo que este é o par/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
+    expect(screen.getAllByText(SERIES_MISMATCH_DETAIL)).toHaveLength(1);
+    expect(screen.getByLabelText('N.º da fatura')).toHaveAttribute('aria-describedby', 'series-mismatch');
+    fireEvent.click(screen.getByLabelText(/Confirmo que este é o par/));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar e confirmar' }));
+    await waitFor(() => expect(updateDocument).toHaveBeenCalledTimes(1));
+    expect(updateDocument.mock.calls[0][1]).toMatchObject({ accept_series_mismatch: true });
   });
 
   it('keeps mb-3 under Total when a ready receipt still shows the type select', async () => {

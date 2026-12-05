@@ -13,7 +13,6 @@ import { RateLimitNotice } from "@/components/RateLimitNotice";
 import { paymentDeadline } from "@/lib/deadlines";
 import { getExpenseCategoryInfo, getIrsSectorInfo } from "@/lib/categories";
 import { ReceiptSlipIcon } from "@/components/icons/ReceiptSlipIcon";
-import { RateLimitButtonText } from "@/components/RateLimitButtonText";
 import {
   Download,
   AlertCircle,
@@ -690,14 +689,8 @@ export default function SummaryPage() {
                 disabled={summary.total_documents === 0}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >
-                {exportWait.seconds !== null ? (
-                  <RateLimitButtonText />
-                ) : (
-                  <>
-                    <Download className="w-5 h-5" />
-                    {isExporting ? "A gerar..." : "Enviar ao Contabilista"}
-                  </>
-                )}
+                <Download className="w-5 h-5" />
+                {isExporting ? "A gerar..." : "Enviar ao Contabilista"}
               </button>
               <p className="text-xs text-center text-[var(--ff-text-muted)]">
                 Inclui {summary.total_documents} recibo

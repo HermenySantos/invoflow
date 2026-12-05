@@ -11,7 +11,6 @@ import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeleted
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
-import { RateLimitButtonText } from '@/components/RateLimitButtonText';
 
 const EXPORT_FAILED = 'Não foi possível exportar os seus dados. Tente novamente.';
 
@@ -209,18 +208,12 @@ function SettingsContent() {
               aria-describedby="export-description"
               className="w-full btn-secondary btn-md min-h-11 gap-2"
             >
-              {exportWait.seconds !== null ? (
-                <RateLimitButtonText />
+              {exporting ? (
+                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
               ) : (
-                <>
-                  {exporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                  ) : (
-                    <Download className="w-4 h-4" aria-hidden="true" />
-                  )}
-                  Exportar os meus dados
-                </>
+                <Download className="w-4 h-4" aria-hidden="true" />
               )}
+              Exportar os meus dados
             </button>
             <p id="export-description" className="mt-2 text-sm text-[var(--ff-text-muted)]">
               Um ficheiro ZIP com os seus recibos, os dados de cada documento e o IVA das vendas que introduziu.

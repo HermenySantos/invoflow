@@ -7,7 +7,6 @@ import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
-import { RateLimitButtonText } from '@/components/RateLimitButtonText';
 import { Camera, Check, ImagePlus, Loader2, Upload, X } from 'lucide-react';
 import { clsx } from 'clsx';
 
@@ -255,8 +254,6 @@ export function ScanReceipt() {
                       <Loader2 className="w-5 h-5 animate-spin" />
                       A carregar…
                     </>
-                  ) : uploadWait.seconds !== null ? (
-                    <RateLimitButtonText />
                   ) : (
                     <>
                       <Check className="w-5 h-5" />

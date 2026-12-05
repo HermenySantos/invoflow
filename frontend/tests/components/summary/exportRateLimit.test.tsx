@@ -5,7 +5,6 @@ import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import { api, Summary } from '@/lib/api';
 import { expectEmptyRegion, expectRegionSays, getRateLimitRegion } from '../../rateLimitRegion';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { expectAvailable, expectCountingDown } from '../../softDisabled';
 
 vi.mock('@clerk/nextjs', () => ({
@@ -92,7 +91,7 @@ describe('summary export when rate limited (429)', () => {
     // ARIA22 step 2: the message lands in the same, already-mounted region.
     const region = getRateLimitRegion();
     expect(region).toBe(regionBefore);
-    expect(region).toContainElement(notice);
+    expect(region).not.toContainElement(notice);
     expectRegionSays(region, `Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
     expect(notice).toHaveTextContent(`Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
     expect(notice.textContent).not.toContain('Demasiados pedidos');
@@ -103,7 +102,7 @@ describe('summary export when rate limited (429)', () => {
 
   it('holds the export button (still focusable) and counts down outside any live region, then re-enables it at 0', async () => {
     const notice = await screen.findByTestId('rate-limit-notice');
-    const button = screen.getByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+    const button = screen.getByRole('button', { name: 'Enviar ao Contabilista' });
     expectCountingDown(button, RETRY_AFTER);
     expect(button.closest('[aria-live],[role="status"],[role="alert"]')).toBeNull();
 
@@ -114,17 +113,17 @@ describe('summary export when rate limited (429)', () => {
     expectCountingDown(button, RETRY_AFTER - 2);
     // The status node is inserted once and its text does not tick, so it is announced once.
     expect(screen.getByTestId('rate-limit-notice')).toBe(notice);
-    expect(notice).toHaveTextContent(`Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
-    expect(screen.getByTestId('rate-limit-countdown')).toHaveTextContent(
+    expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
       `Pode tentar novamente daqui a ${RETRY_AFTER - 2} segundos.`,
     );
+    expect(getRateLimitRegion()).toHaveTextContent(`Pode tentar novamente daqui a ${RETRY_AFTER} segundos.`);
 
     act(() => vi.advanceTimersByTime((RETRY_AFTER - 2) * 1000));
     const again = screen.getByRole('button', { name: 'Enviar ao Contabilista' });
     expectAvailable(again);
     expect(again).toBe(button);
     expect(document.activeElement).toBe(button);
-    expect(screen.queryByTestId('rate-limit-notice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rate-limit-notice')).toBe(notice);
     // The region stays mounted and empties, so nothing new is announced when the wait ends.
     expect(getRateLimitRegion()).toBe(regionBefore);
     expectEmptyRegion(regionBefore);

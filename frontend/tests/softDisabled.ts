@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { RATE_LIMIT_BUTTON_LABEL, rateLimitPhrase } from '@/lib/rateLimitCopy';
+import { rateLimitPhrase } from '@/lib/rateLimitCopy';
 
 /**
  * Unavailable for a moment (request in flight, 429 wait) and focus survived the change (QA P-1, W-15).
@@ -35,21 +35,19 @@ export function visibleRateLimitLine(): string {
 }
 
 /**
- * Held during a 429 wait. The button is the plain label "Tentar de novo" (no ticking seconds).
- * The sentence above it carries the time. The name comes from content, never aria-label.
+ * Held during a 429 wait. The button keeps its own label. The sentence above it
+ * carries the time and is aria-hidden, so the name does not tick.
  */
 export function expectCountingDown(button: HTMLElement, seconds: number) {
   expectHeld(button);
-  expect(button).toHaveAccessibleName(RATE_LIMIT_BUTTON_LABEL);
-  expect(button).toHaveAccessibleName('Tentar de novo');
+  expect(button).not.toHaveAttribute('disabled');
   expect(button).not.toHaveAttribute('aria-label');
   expect(button).not.toHaveAttribute('aria-labelledby');
   expect(button.querySelector('[aria-label],[aria-labelledby]')).toBeNull();
-  expect(visibleText(button)).toBe('Tentar de novo');
-  expect(visibleText(button)).not.toMatch(/\d/);
-  expect(visibleLabel(button)).toBe('Tentar de novo');
+  expect(visibleText(button)).not.toMatch(/\d+\s*s\b/);
   expect(visibleRateLimitLine()).toBe(rateLimitPhrase(seconds));
-  expect(visibleRateLimitLine()).not.toMatch(/\b\d+\s*s\b|\(s\)/);
+  const countdown = document.querySelector('[data-testid="rate-limit-countdown"]');
+  expect(countdown).toHaveAttribute('aria-hidden', 'true');
 }
 
 /** Usable again: neither disabled nor aria-disabled. */

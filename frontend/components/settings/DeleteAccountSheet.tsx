@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
-import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
+import { RATE_LIMIT_HOUR_FALLBACK_SECONDS, rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
+import { softDisabled } from '@/lib/softDisabled';
 
 export const DELETE_CONFIRM_WORD = 'ELIMINAR';
 
@@ -50,7 +51,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
 
   useEffect(() => {
     if (step === 2) confirmRef.current?.focus();
-  }, [step, busy, error]);
+  }, [step]);
 
   const confirm = async () => {
     if (!onDelete || !isDeleteConfirmed(typed) || busyRef.current || retry.seconds !== null) return;
@@ -61,7 +62,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
       await onDelete();
       onDeleted();
     } catch (err) {
-      const wait = rateLimitWait(err);
+      const wait = rateLimitWait(err, RATE_LIMIT_HOUR_FALLBACK_SECONDS);
       if (wait !== null) {
         setError(null);
         retry.start(wait);
@@ -157,7 +158,8 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
               </button>
               <button
                 type="submit"
-                disabled={!isDeleteConfirmed(typed) || busy || retry.seconds !== null}
+                disabled={!isDeleteConfirmed(typed)}
+                {...softDisabled(busy || retry.seconds !== null)}
                 aria-busy={busy || undefined}
                 className="w-full whitespace-nowrap btn-danger btn-md min-h-11 gap-2"
               >

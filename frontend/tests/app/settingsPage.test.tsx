@@ -8,7 +8,6 @@ import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import { hardNavigate } from '@/lib/navigate';
 import { expectEmptyRegion, expectRegionSays, getRateLimitRegion } from '../rateLimitRegion';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { expectAvailable, expectCountingDown, expectHeld } from '../softDisabled';
 
 const replace = vi.fn();
@@ -716,7 +715,7 @@ describe('Exportar os meus dados', () => {
       const notice = await screen.findByTestId('rate-limit-notice');
       const region = getRateLimitRegion();
       expect(region).toBe(regionBefore);
-      expect(region).toContainElement(notice);
+      expect(region).not.toContainElement(notice);
       expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.');
       expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
       expect(notice.textContent).not.toContain('Demasiados pedidos');
@@ -725,7 +724,7 @@ describe('Exportar os meus dados', () => {
       expect(notice.outerHTML).not.toMatch(/red-|danger/);
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-      const button = screen.getByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+      const button = screen.getByRole('button', { name: 'Exportar os meus dados' });
       expect(button).toBe(exportButton);
       expectCountingDown(button, 3);
       const callsDuringWait = vi.mocked(global.fetch).mock.calls.length;
@@ -739,22 +738,21 @@ describe('Exportar os meus dados', () => {
       act(() => vi.advanceTimersByTime(1000));
       expectCountingDown(button, 1);
       expect(screen.getByTestId('rate-limit-notice')).toBe(notice);
-      expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
-      expect(screen.getByTestId('rate-limit-countdown')).toHaveTextContent('Pode tentar novamente daqui a 1 segundo.');
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'Pode tentar novamente daqui a 1 segundo.',
+      );
 
       act(() => vi.advanceTimersByTime(1000));
       const again = screen.getByRole('button', { name: 'Exportar os meus dados' });
       expectAvailable(again);
-      // The same button all along, so keyboard focus never left it.
       expect(again).toBe(button);
       expect(document.activeElement).toBe(button);
-      expect(screen.queryByTestId('rate-limit-notice')).not.toBeInTheDocument();
-      expect(getRateLimitRegion()).toBe(regionBefore);
+      expect(screen.getByTestId('rate-limit-notice')).toBe(notice);
       expectEmptyRegion(regionBefore);
-
       await act(async () => {
         fireEvent.click(again);
       });
+      expect(screen.queryByTestId('rate-limit-notice')).not.toBeInTheDocument();
       await waitFor(() => expect(clicked).toEqual(['Invoflow_meus_dados_20261119_101500.zip']));
     } finally {
       vi.useRealTimers();
@@ -766,6 +764,9 @@ describe('Exportar os meus dados', () => {
     const token = (name: string) => css.match(new RegExp(`--ff-${name}:\\s*(#[0-9a-f]{6});`))![1];
     expect(contrast(token('text'), token('surface'))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token('text'), token('bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('#ffffff', token('accent'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('#ffffff', token('danger'))).toBeGreaterThanOrEqual(4.5);
+    expect(css).toMatch(/\.btn\[aria-disabled="true"\]\s*\{\s*opacity:\s*1/);
   });
 
   it('shows the error toast when the network request throws', async () => {
@@ -926,18 +927,25 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
       render(<DeleteAccountSheet onClose={vi.fn()} onDelete={onDelete} onDeleted={vi.fn()} />);
       fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
       fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+      const confirm = screen.getByRole('button', { name: 'Eliminar conta' });
+      confirm.focus();
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Eliminar conta' }));
+        fireEvent.click(confirm);
       });
 
       expect(screen.getByRole('alert')).not.toHaveTextContent('Demasiados pedidos');
       expect(screen.getByTestId('rate-limit-notice')).toHaveTextContent('Pode tentar novamente daqui a 2 minutos.');
-      const confirm = screen.getByRole('button', { name: 'Eliminar conta' });
-      expect(confirm).toBeDisabled();
+      expect(confirm).toHaveAttribute('aria-disabled', 'true');
+      expect(confirm).not.toBeDisabled();
+      expect(document.activeElement).toBe(confirm);
+      fireEvent.keyDown(confirm, { key: 'Enter' });
+      fireEvent.click(confirm);
+      expect(onDelete).toHaveBeenCalledTimes(1);
       await act(async () => {
         vi.advanceTimersByTime(61000);
       });
-      expect(confirm).toBeEnabled();
+      expect(confirm).not.toHaveAttribute('aria-disabled');
+      expect(document.activeElement).toBe(confirm);
       expect(onDelete).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();

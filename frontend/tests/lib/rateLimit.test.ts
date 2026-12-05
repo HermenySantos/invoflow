@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { api } from '@/lib/api';
-import { RATE_LIMIT_FALLBACK_SECONDS, parseRetryAfter, rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
+import {
+  MAX_RETRY_AFTER_SECONDS,
+  RATE_LIMIT_FALLBACK_SECONDS,
+  RATE_LIMIT_HOUR_FALLBACK_SECONDS,
+  parseRetryAfter,
+  rateLimitWait,
+  useRetryCountdown,
+} from '@/lib/rateLimit';
 import { rateLimitButton, rateLimitPhrase, rateLimitSaveStatus, rateLimitStatus, rateLimitUploadStatus } from '@/lib/rateLimitCopy';
 
 const BARE_RETRY = /Tente (novamente|outra vez)/i;
@@ -52,8 +59,16 @@ describe('rateLimitWait', () => {
     ).toBe(42);
   });
 
-  it('uses the longest window when a 429 says nothing about the wait', () => {
+  it('uses the caller window when a 429 says nothing about the wait', () => {
     expect(rateLimitWait({ status: 429, message: 'Too Many Requests', retryAfter: null })).toBe(
+      RATE_LIMIT_FALLBACK_SECONDS,
+    );
+    expect(rateLimitWait({ status: 429, message: 'Too Many Requests', retryAfter: null }, RATE_LIMIT_HOUR_FALLBACK_SECONDS)).toBe(
+      RATE_LIMIT_HOUR_FALLBACK_SECONDS,
+    );
+    expect(rateLimitWait({ status: 429, message: 'x', retryAfter: -3 })).toBe(RATE_LIMIT_FALLBACK_SECONDS);
+    expect(rateLimitWait({ status: 429, message: 'x', retryAfter: Number.NaN })).toBe(RATE_LIMIT_FALLBACK_SECONDS);
+    expect(rateLimitWait({ status: 429, message: 'x', retryAfter: MAX_RETRY_AFTER_SECONDS + 5 })).toBe(
       RATE_LIMIT_FALLBACK_SECONDS,
     );
   });
@@ -72,10 +87,17 @@ describe('parseRetryAfter', () => {
     expect(parseRetryAfter('Thu, 19 Nov 2026 10:00:30 GMT', now)).toBe(30);
   });
 
-  it('ignores missing, zero and garbage values', () => {
+  it('ignores missing, zero, negative, NaN and huge values', () => {
     expect(parseRetryAfter(null)).toBeNull();
+    expect(parseRetryAfter('')).toBeNull();
     expect(parseRetryAfter('0')).toBeNull();
+    expect(parseRetryAfter('-5')).toBeNull();
+    expect(parseRetryAfter('NaN')).toBeNull();
     expect(parseRetryAfter('soon')).toBeNull();
+    expect(parseRetryAfter(String(MAX_RETRY_AFTER_SECONDS + 1))).toBeNull();
+    const now = Date.parse('2026-11-19T10:00:00Z');
+    expect(parseRetryAfter('Thu, 19 Nov 2026 09:00:00 GMT', now)).toBeNull();
+    expect(parseRetryAfter('61.2')).toBe(62);
   });
 });
 
@@ -90,10 +112,14 @@ describe('429 copy', () => {
     [120, 'Pode tentar novamente daqui a 2 minutos.'],
     [121, 'Pode tentar novamente daqui a 3 minutos.'],
     [3540, 'Pode tentar novamente daqui a 59 minutos.'],
-    [3599, 'Pode tentar novamente daqui a 60 minutos.'],
+    [3541, 'Pode tentar novamente daqui a cerca de 1 hora.'],
+    [3599, 'Pode tentar novamente daqui a cerca de 1 hora.'],
     [3600, 'Pode tentar novamente daqui a cerca de 1 hora.'],
-    [3601, 'Pode tentar novamente daqui a cerca de 1 hora.'],
+    [3601, 'Pode tentar novamente daqui a cerca de 2 horas.'],
+    [5399, 'Pode tentar novamente daqui a cerca de 2 horas.'],
     [5400, 'Pode tentar novamente daqui a cerca de 2 horas.'],
+    [7200, 'Pode tentar novamente daqui a cerca de 2 horas.'],
+    [7201, 'Pode tentar novamente daqui a cerca de 3 horas.'],
   ])('phrases %s seconds as one sentence', (seconds, expected) => {
     const text = rateLimitPhrase(seconds);
     expect(text).toBe(expected);
@@ -103,7 +129,22 @@ describe('429 copy', () => {
     expect(text).not.toMatch(/\b\d+\s*s\b|\(s\)/);
     expect(text).not.toMatch(BARE_RETRY);
     expect(text).not.toContain('Demasiados pedidos');
+    expect(text).not.toContain('60 minutos');
     expect(text.split('.').filter((part) => part.trim())).toHaveLength(1);
+  });
+
+  it('uses the same boundaries in English', () => {
+    expect(rateLimitPhrase(59, 'en')).toBe('You can try again in 59 seconds.');
+    expect(rateLimitPhrase(60, 'en')).toBe('You can try again in 1 minute.');
+    expect(rateLimitPhrase(61, 'en')).toBe('You can try again in 2 minutes.');
+    expect(rateLimitPhrase(3540, 'en')).toBe('You can try again in 59 minutes.');
+    expect(rateLimitPhrase(3541, 'en')).toBe('You can try again in about 1 hour.');
+    expect(rateLimitPhrase(3600, 'en')).toBe('You can try again in about 1 hour.');
+    expect(rateLimitPhrase(3601, 'en')).toBe('You can try again in about 2 hours.');
+    expect(rateLimitPhrase(5399, 'en')).toBe('You can try again in about 2 hours.');
+    expect(rateLimitPhrase(5400, 'en')).toBe('You can try again in about 2 hours.');
+    expect(rateLimitPhrase(7200, 'en')).toBe('You can try again in about 2 hours.');
+    expect(rateLimitPhrase(7201, 'en')).toBe('You can try again in about 3 hours.');
   });
 
   it('keeps the button label plain, with the time on the sentence instead', () => {

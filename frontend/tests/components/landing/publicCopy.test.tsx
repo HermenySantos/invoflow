@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LandingPage } from '@/components/landing/LandingPage';
 import { PrivacyPage } from '@/app/privacy/PrivacyPage';
@@ -86,8 +86,14 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Pode tentar novamente daqui a cerca de 1 hora.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Avisem-me' })).toBeDisabled();
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'Pode tentar novamente daqui a cerca de 1 hora.',
+      ),
+    );
+    const submit = screen.getByRole('button', { name: 'Avisem-me' });
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(submit).not.toBeDisabled();
     expect(screen.queryByText(/Demasiados pedidos/)).not.toBeInTheDocument();
   });
 
@@ -99,7 +105,11 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Pode tentar novamente daqui a 2 minutos.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'Pode tentar novamente daqui a 2 minutos.',
+      ),
+    );
     expect(screen.queryByText(/90 s/)).not.toBeInTheDocument();
   });
 
@@ -111,7 +121,11 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Pode tentar novamente daqui a 53 minutos.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'Pode tentar novamente daqui a 53 minutos.',
+      ),
+    );
     expect(screen.queryByText(/3123/)).not.toBeInTheDocument();
     expect(screen.queryByText(/uma hora/)).not.toBeInTheDocument();
   });
@@ -125,12 +139,19 @@ describe('waitlist homepage', () => {
         headers: new Headers({ 'Retry-After': '3' }),
       } as Response);
       render(<LandingPage />);
-      fillAndSubmit();
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@oficina.pt' } });
+      fireEvent.click(screen.getByRole('checkbox'));
+      const submit = screen.getByRole('button', { name: 'Avisem-me' });
+      submit.focus();
+      fireEvent.click(submit);
       const phrase = 'Pode tentar novamente daqui a 3 segundos.';
-      expect(await screen.findByText(phrase)).toBeInTheDocument();
+      await waitFor(() => expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(phrase));
       const region = document.querySelector('[data-testid="rate-limit-region"]') as HTMLElement;
       expect(region).toHaveTextContent(phrase);
-      expect(screen.getByRole('button', { name: 'Avisem-me' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Avisem-me' })).toBe(submit);
+      expect(submit).toHaveAttribute('aria-disabled', 'true');
+      expect(submit).not.toBeDisabled();
+      expect(document.activeElement).toBe(submit);
       await act(async () => {
         vi.advanceTimersByTime(1000);
       });
@@ -153,7 +174,11 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Pode tentar novamente daqui a 2 minutos.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'Pode tentar novamente daqui a 2 minutos.',
+      ),
+    );
   });
 
   it('shows the hour sentence when the wait is a full hour or more', async () => {
@@ -164,7 +189,11 @@ describe('waitlist homepage', () => {
     } as Response);
     render(<LandingPage />);
     fillAndSubmit();
-    expect(await screen.findByText('Pode tentar novamente daqui a cerca de 1 hora.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'Pode tentar novamente daqui a cerca de 2 horas.',
+      ),
+    );
     expect(screen.queryByText(/4000/)).not.toBeInTheDocument();
   });
 
@@ -179,7 +208,11 @@ describe('waitlist homepage', () => {
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@oficina.pt' } });
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: 'Keep me posted' }));
-    expect(await screen.findByText('Too many requests. Try again in 53 minutes.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="rate-limit-countdown"]')).toHaveTextContent(
+        'You can try again in 53 minutes.',
+      ),
+    );
     expect(screen.queryByText(/3123/)).not.toBeInTheDocument();
   });
 

@@ -100,6 +100,7 @@ html.demand-page{-webkit-text-size-adjust:100%;scroll-padding-top:5.5rem}
 .demand .btn--primary:hover{background:var(--accent-h);color:var(--on-accent);transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 2px 4px rgba(16,32,26,.2),0 12px 24px -10px rgba(16,32,26,.5)}
 .demand .btn--primary:active{transform:scale(.98);box-shadow:inset 0 2px 3px rgba(0,0,0,.25)}
 .demand .btn--primary:disabled{opacity:.7;cursor:progress;transform:none}
+.demand .btn--primary[aria-disabled="true"]{opacity:1;cursor:not-allowed;transform:none}
 .demand .formset:disabled .btn--primary:disabled{opacity:1;cursor:not-allowed;background:var(--band);color:var(--ink-3);border-color:var(--rule);box-shadow:none}
 .demand .btn--outline{background:transparent;color:var(--ink);border-color:var(--ink)}
 .demand .btn--outline:hover{background:var(--ink);color:var(--paper)}

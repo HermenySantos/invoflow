@@ -12,7 +12,6 @@ import {
 import ReceiptDetailPage from '@/app/receipts/[id]/page';
 import { getUseParamsMock } from '../navigationState';
 import { expectEmptyRegion, expectRegionSays, getRateLimitRegion } from '../rateLimitRegion';
-import { RATE_LIMIT_BUTTON_LABEL } from '@/lib/rateLimitCopy';
 import { expectAvailable, expectCountingDown, expectHeld } from '../softDisabled';
 
 const ENGLISH_WORDS =
@@ -152,7 +151,7 @@ describe('receipt page save error copy from the API', () => {
           ),
         );
       });
-      const waiting = await screen.findByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+      const waiting = await screen.findByRole('button', { name: 'Guardar e confirmar' });
       expect(waiting).toBe(save);
       expectCountingDown(save, 3);
       fireEvent.click(save);
@@ -195,7 +194,7 @@ describe('receipt page save error copy from the API', () => {
       const notice = await screen.findByTestId('rate-limit-notice');
       const region = getRateLimitRegion();
       expect(region).toBe(regionBefore);
-      expect(region).toContainElement(notice);
+      expect(region).not.toContainElement(notice);
       expectRegionSays(region, 'Pode tentar novamente daqui a 3 segundos.');
       expect(notice).toHaveTextContent('Pode tentar novamente daqui a 3 segundos.');
       expect(notice.textContent).not.toContain('Demasiados pedidos');
@@ -204,7 +203,7 @@ describe('receipt page save error copy from the API', () => {
       expect(screen.queryByText(SAVE_GENERIC_ERROR)).not.toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-      const button = screen.getByRole('button', { name: RATE_LIMIT_BUTTON_LABEL });
+      const button = screen.getByRole('button', { name: 'Está correto' });
       expect(button).toBe(saveButton);
       expectCountingDown(button, 3);
       act(() => vi.advanceTimersByTime(1000));
