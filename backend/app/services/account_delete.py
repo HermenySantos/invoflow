@@ -81,11 +81,14 @@ def _finish_files_and_clerk(clerk_id: str, *, delete_clerk: bool) -> None:
     prefix = user_storage_prefix(clerk_id)
     storage = get_storage_service()
     try:
-        failed = list(storage.delete_prefix(prefix))
-    except OSError:
+        storage.delete_prefix(prefix)
+    except Exception:
         logger.error("account erase could not list or delete storage")
+    try:
+        still_there = [key for key in storage.list_prefix(prefix) if storage.file_exists(key)]
+    except Exception:
         raise AccountEraseError("files_failed") from None
-    if failed:
+    if still_there:
         raise AccountEraseError("files_failed")
     if delete_clerk:
         delete_clerk_user(clerk_id)

@@ -34,14 +34,21 @@ NIF_LABELED = re.compile(
     re.IGNORECASE,
 )
 CUSTOMER_LABEL = re.compile(r"cliente|adquirente|consumidor|customer", re.IGNORECASE)
-# A section heading, not "Contribuinte 500829993" (that line is the issuer).
+# A section heading, not "Contribuinte 500829993" (that line is the issuer)
+# and not a brand such as "Exmo Café".
 _BUYER_HEADER = re.compile(
-    r"(?i)^(?:dados\s+do\s+cliente|cliente|adquirente|consumidor|customer)\b|"
-    r"\bnif\s+do\s+cliente\b|"
-    r"\bcontribuinte\s+cliente\b|"
-    r"^contribuinte\s*:?\s*$|"
-    r"^(?:exm[oa]s?\.?(?:\s*\(s\))?|ex\.?\s*mo\.?)(?=\s|$)"
+    r"(?i)^(?:dados do cliente|caro cliente)\b\s*$"
+    r"|^(?:cliente|adquirente|consumidor|customer)\s*:"
+    r"|^(?:cliente|adquirente|consumidor|customer)\s*$"
+    r"|^para\s*:"
+    r"|^nif do cliente\b"
+    r"|^contribuinte cliente\b"
+    r"|^contribuinte\s*$"
+    r"|^exm[oa]s?(?:\s+(?:srs?|sras?|senhores?|senhoras?|clientes?))?\s*$"
+    r"|^sr?a?\s+\S"
 )
+_BUYER_FOOTER = re.compile(r"(?i)obrigad|bem[\s-]?vind")
+_BUYER_WINDOW = 4
 _SELLER_HEADER = re.compile(r"(?i)^(?:fornecedor|emitente|vendedor)\b")
 _SELLER_WORD = re.compile(r"(?i)\b(?:fornecedor|emitente|vendedor)\b")
 NIF_BARE = re.compile(r"\b(?:PT)?(\d{9})\b")
@@ -319,38 +326,70 @@ def extract_portuguese_nif(text: str) -> Optional[str]:
     return None
 
 
-def _buyer_block_nifs(text: str) -> set[str]:
-    """NIFs that follow a buyer heading, until that block's own NIF is taken.
+def _normalise_buyer_line(line: str) -> str:
+    """One form for the salutation spellings, including common OCR slips."""
+    text = re.sub(r"(?i)\((?:s|a|os|as)\)", "", line)
+    text = re.sub(r"(?i)(?<=exm)a?\.?\s*[º°]", "o", text)
+    text = re.sub(r"(?i)(?<=exm)a\.?\s*ª", "a", text)
+    text = text.replace("º", "o").replace("ª", "a").replace("°", "o")
+    text = re.sub(r"(?i)exrno", "exmo", text)
+    text = re.sub(r"(?i)cl[1í]ente", "cliente", text)
+    text = re.sub(r"(?i)excelent[ií]ssim[oa]s?", "exmo", text)
+    text = re.sub(r"(?i)\bex\s*\.\s*m([oa]s?)\b", r"exm\1", text)
+    text = re.sub(r"(?i)\bexm\s*\.\s*([oa]s?)\b", r"exm\1", text)
+    text = text.replace(".", " ")
+    return re.sub(r"\s+", " ", text).strip()
 
-    A plain "NIF:" a few lines under Cliente, Adquirente, Contribuinte or
-    "NIF do cliente" is the customer's, even when it is printed before the
-    issuer's NIF. The block ends at that NIF or at a seller heading.
+
+def _is_buyer_header_line(line: str) -> bool:
+    if not line or _BUYER_FOOTER.search(line) or _COMPANY_SUFFIX.search(line):
+        return False
+    return bool(_BUYER_HEADER.match(_normalise_buyer_line(line)))
+
+
+def _is_issuer_line(line: str) -> bool:
+    if _SELLER_HEADER.match(line):
+        return True
+    return bool(_COMPANY_SUFFIX.search(line)) and not _is_buyer_header_line(line)
+
+
+def _nifs_on_line(line: str) -> list[str]:
+    found: list[str] = []
+    for labeled in NIF_LABELED.finditer(line):
+        digits = re.sub(r"\D", "", labeled.group(1))
+        if _looks_like_nif(digits) and not _is_seller_clause(line, labeled.start()):
+            found.append(digits)
+    if found:
+        return found
+    for match in NIF_BARE.finditer(line):
+        digits = match.group(1)
+        if _looks_like_nif(digits) and not _is_seller_clause(line, match.start()):
+            return [digits]
+    return []
+
+
+def _buyer_block_nifs(text: str) -> set[str]:
+    """A buyer heading claims only a NIF a few lines below it, before the issuer.
+
+    A footer ("Exmo cliente, obrigado"), a greeting ("Exmos. Clientes") or a
+    brand ("Exmo Café") does not open a block, so the issuer NIF stays.
     """
+    lines = [raw.strip() for raw in text.splitlines()]
     customer: set[str] = set()
-    in_block = False
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if _SELLER_HEADER.match(line):
-            in_block = False
+    for index, line in enumerate(lines):
+        nifs = _nifs_on_line(line)
+        if not nifs:
             continue
-        if _BUYER_HEADER.search(line) and not _SELLER_HEADER.search(line):
-            in_block = True
-        if not in_block:
-            continue
-        found: list[str] = []
-        for labeled in NIF_LABELED.finditer(line):
-            digits = re.sub(r"\D", "", labeled.group(1))
-            if _looks_like_nif(digits) and not _is_seller_clause(line, labeled.start()):
-                found.append(digits)
-        if not found:
-            for match in NIF_BARE.finditer(line):
-                digits = match.group(1)
-                if _looks_like_nif(digits) and not _is_seller_clause(line, match.start()):
-                    found.append(digits)
-                    break
-        if found:
-            customer.update(found)
-            in_block = False
+        window = lines[max(0, index - _BUYER_WINDOW) : index]
+        claimed = False
+        for previous in reversed(window):
+            if _is_issuer_line(previous) or _nifs_on_line(previous):
+                break
+            if _is_buyer_header_line(previous):
+                claimed = True
+                break
+        if claimed:
+            customer.update(nifs)
     return customer
 
 
@@ -367,7 +406,9 @@ def _is_customer_label(text: str, start: int) -> bool:
         line_end = len(text)
     before = text[max(line_start, start - 40) : start]
     before = re.split(r"[/|;]", before)[-1]
-    if CUSTOMER_LABEL.search(before):
+    if CUSTOMER_LABEL.search(_normalise_buyer_line(before)):
+        return True
+    if re.match(r"(?i)^exm[oa]", _normalise_buyer_line(before.strip())):
         return True
     window = text[start : min(line_end, start + 28)]
     return bool(re.search(r"(?i)nif\s+cliente|contribuinte\s+cliente", window))
@@ -820,20 +861,62 @@ def _safe_date(year: int, month: int, day: int) -> Optional[date]:
     return parsed
 
 
+def _is_disclaimer(cleaned: str) -> bool:
+    """A test banner is not the merchant. A company that merely contains 'teste' is."""
+    if not _DISCLAIMER_LINE.search(cleaned):
+        return False
+    if _COMPANY_SUFFIX.search(cleaned) and not re.search(
+        r"(?i)n[aã]o\s+[eé]\s+(?:uma?\s+)?(?:fatura|factura|recibo)", cleaned
+    ):
+        return False
+    return True
+
+
+def _line_is_role_not_merchant(cleaned: str) -> bool:
+    """A till, an operator or a price line. A company of that name is kept."""
+    if _COMPANY_SUFFIX.search(cleaned):
+        return False
+    if re.match(r"(?i)^(?:cliente|adquirente)\s*:", cleaned):
+        return True
+    if re.match(r"(?i)^(?:cliente|adquirente)\s*$", cleaned):
+        return True
+    if re.match(r"(?i)^operador\s*:", cleaned):
+        return True
+    if re.match(r"(?i)^caixa\s*(?::|\d)", cleaned):
+        return True
+    if re.match(r"(?i)^pre[cç]os?\s*(?:c/|com\b|incl)", cleaned):
+        return True
+    return bool(re.match(r"(?i)^(?:telefone|tel|tlm|capital\s+social)\b", cleaned))
+
+
+def _is_postcode_or_city(cleaned: str) -> bool:
+    if _CITY_ONLY.match(cleaned):
+        return True
+    match = re.match(r"^(\d{4}-\d{3})(?:\s+(.*))?$", cleaned)
+    if not match:
+        return False
+    rest = (match.group(2) or "").strip(" .")
+    return not rest or bool(_CITY_ONLY.match(rest))
+
+
 def _vendor_candidate(line: str) -> Optional[str]:
     cleaned = re.sub(r"\s+", " ", line).strip(" -·•|")
     if len(cleaned) < 3 or len(cleaned) > 80:
         return None
-    if SKIP_VENDOR.match(cleaned) or _DISCLAIMER_LINE.search(cleaned) or _NOT_MERCHANT.match(cleaned):
-        return None
-    if _POSTCODE_LINE.match(cleaned) or _CITY_ONLY.match(cleaned):
+    if _COMPANY_SUFFIX.search(cleaned):
+        if SKIP_VENDOR.match(cleaned):
+            return None
+    elif (
+        SKIP_VENDOR.match(cleaned)
+        or _is_disclaimer(cleaned)
+        or _line_is_role_not_merchant(cleaned)
+        or _is_postcode_or_city(cleaned)
+    ):
         return None
     if re.fullmatch(r"[\d\s./:-]+", cleaned):
         return None
     compact = re.sub(r"\s", "", cleaned)
     if NIF_BARE.fullmatch(compact):
-        return None
-    if sum(c.isdigit() for c in cleaned) > len(cleaned) // 2:
         return None
     if MONEY.search(cleaned) and not re.search(r"[A-Za-zÀ-ú]{3,}", cleaned):
         return None

@@ -86,6 +86,8 @@ describe('receipt page gate 6', () => {
     expect(select).toHaveValue('unclassified');
     expect(select.querySelectorAll('option')[1]).toHaveTextContent('Fatura (sugerido)');
     expect(confirm).toHaveAccessibleDescription(SUGGESTED_TYPE_HINT);
+    expect(document.getElementById('confirm-type-hint')).not.toHaveClass('invisible');
+    expect(document.getElementById('confirm-type-hint')).toHaveTextContent(SUGGESTED_TYPE_HINT);
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
     expect(screen.getByText('NIF 123 456 002')).toBeInTheDocument();
@@ -162,6 +164,16 @@ describe('receipt page gate 6', () => {
       document_type: 'FS',
       status: 'ready',
     });
+  });
+
+  it('sends one confirmation when Está correto is pressed twice', async () => {
+    renderPage();
+    const select = await screen.findByLabelText(/Tipo de documento/);
+    fireEvent.change(select, { target: { value: 'FT' } });
+    const confirm = screen.getByRole('button', { name: 'Está correto' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(updateDocument).toHaveBeenCalledTimes(1));
   });
 
   it('keeps the supplier doubt in the action bar without blocking confirmation', async () => {

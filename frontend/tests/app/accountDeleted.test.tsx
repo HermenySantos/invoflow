@@ -23,10 +23,21 @@ describe('account deleted notice', () => {
 
   it('says the account was deleted and drops the query', async () => {
     search.value = 'conta=eliminada';
+    sessionStorage.setItem('invoflow-conta-eliminada', '1');
     render(<AccountDeletedNotice />);
+    expect(screen.getByRole('status')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('');
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT));
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
+  });
+
+  it('does not announce a deletion from the query alone', async () => {
+    search.value = 'conta=eliminada';
+    sessionStorage.clear();
+    render(<AccountDeletedNotice />);
+    expect(screen.getByRole('status')).toHaveTextContent('');
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
+    expect(screen.getByRole('status')).toHaveTextContent('');
   });
 
   it('still shows the banner after the query is gone', async () => {

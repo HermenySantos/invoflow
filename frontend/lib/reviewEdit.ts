@@ -231,7 +231,7 @@ export function linkedRetypeBlocked(
 
 /** Shown while a suggestion is the next option and nothing is chosen yet. */
 export const SUGGESTED_TYPE_HINT =
-  'Tipo sugerido a partir do documento. Escolha-o na lista para confirmar.';
+  'Tipo sugerido a partir do documento. Escolha‑o na lista para confirmar.';
 
 /**
  * Confirmation control. It starts on Por classificar. A suggestion is the

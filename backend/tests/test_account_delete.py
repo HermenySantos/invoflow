@@ -210,6 +210,19 @@ def test_ready_document_without_a_category_says_the_category_is_still_missing():
     assert "ainda por escolher" in single
 
 
+def test_deleted_token_cannot_ask_for_an_upload_url(client: TestClient):
+    headers = _headers("upload-gone")
+    _receipt(client, headers, (3, 3, 3), "Some")
+    assert client.delete("/api/account", headers=headers).status_code == 204
+    upload = client.post(
+        "/api/documents/upload-url",
+        json={"filename": "novo.jpg", "content_type": "image/jpeg"},
+        headers=headers,
+    )
+    assert upload.status_code == 410
+    assert upload.json()["detail"] == "Esta conta foi eliminada."
+
+
 def test_erase_calls_clerk_when_the_user_is_not_a_demo(client: TestClient, db: Session, monkeypatch):
     headers = _headers("clerkpath")
     _receipt(client, headers, (1, 1, 1), "Clerk")

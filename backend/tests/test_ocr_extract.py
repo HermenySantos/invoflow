@@ -272,6 +272,32 @@ def test_plain_nif_in_a_buyer_block_is_not_the_issuer():
     assert extract_portuguese_nif("Contribuinte 500829993") == "500829993"
 
 
+def test_a_buyer_heading_without_a_nif_does_not_hide_the_issuer():
+    assert extract_portuguese_nif("Exmo cliente, obrigado\nCafe Exemplo Lda\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmos. Clientes: bem-vindos\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo Café\nRua 1\nNIF: 123456002") == "123456002"
+
+
+def test_salutation_variants_mark_the_buyer_nif():
+    samples = [
+        "Exmº Sr.\nMaria Sousa\nNIF: 123456789\nNIF: 123456002",
+        "Exm.º\nNIF: 123456789\nCafe Lda\nNIF: 123456002",
+        "Exma.ª\nNIF: 123456789\nNIF: 123456002",
+        "Ex.ma\nAna Costa\nNIF: 123456789\nFornecedor\nNIF: 123456002",
+        "Ex.mos\nNIF: 123456789\nNIF: 123456002",
+        "Exmo.Sr.\nNIF: 123456789\nNIF: 123456002",
+        "Ex.mo(a) Sr(a)\nNIF: 123456789\nNIF: 123456002",
+        "Exrno.\nNIF: 123456789\nNIF: 123456002",
+        "Excelentíssimo\nNIF: 123456789\nNIF: 123456002",
+        "Caro cliente\nNIF: 123456789\nNIF: 123456002",
+        "Cl1ente\nNIF: 123456789\nNIF: 123456002",
+        "Para:\nMaria Sousa\nNIF: 123456789\nNIF: 123456002",
+        "Sr. Maria Sousa\nNIF: 123456789\nNIF: 123456002",
+    ]
+    for text in samples:
+        assert extract_portuguese_nif(text) == "123456002", text
+
+
 def test_salutation_starts_a_buyer_block():
     assert extract_portuguese_nif(
         "Exmo(s) Sr(s)\nMaria Sousa\nNIF: 123456789\nCafe Exemplo Lda\nNIF: 123456002"

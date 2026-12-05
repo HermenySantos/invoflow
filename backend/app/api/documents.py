@@ -620,12 +620,20 @@ def get_or_create_user(db: Session, current_user: CurrentUser) -> User:
 async def get_upload_url(
     request: Request,
     upload_request: UploadUrlRequest,
+    db: Session = Depends(get_db),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """
     Get a presigned URL for uploading a document.
     Client should PUT the file to this URL, then call POST /documents.
     """
+    from app.services.account_delete import account_was_deleted
+
+    if account_was_deleted(db, current_user.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Esta conta foi eliminada.",
+        )
     storage = get_storage_service()
     storage_key = storage.generate_storage_key(current_user.user_id, upload_request.filename)
     upload_url = storage.get_upload_url(storage_key, upload_request.content_type)

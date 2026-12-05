@@ -194,7 +194,10 @@ function SettingsContent() {
         <DeleteAccountSheet
           onClose={() => setDeleteOpen(false)}
           onDelete={() => api.deleteAccount()}
-          onDeleted={() => signOut('/?conta=eliminada')}
+          onDeleted={() => {
+            sessionStorage.setItem('invoflow-conta-eliminada', '1');
+            signOut('/?conta=eliminada');
+          }}
         />
       )}
     </div>

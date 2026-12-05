@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 export const ACCOUNT_DELETED_TEXT = 'A sua conta foi eliminada.';
-const ACCOUNT_DELETED_KEY = 'invoflow-conta-eliminada';
+export const ACCOUNT_DELETED_KEY = 'invoflow-conta-eliminada';
 
 /** Shown once after Eliminar conta, then the query is removed. */
 export function AccountDeletedNotice() {
@@ -14,20 +14,16 @@ export function AccountDeletedNotice() {
 
   useEffect(() => {
     let frame = 0;
-    const reveal = () => {
-      frame = requestAnimationFrame(() => setShow(true));
-    };
-    if (params.get('conta') === 'eliminada') {
-      sessionStorage.setItem(ACCOUNT_DELETED_KEY, '1');
-      reveal();
+    const marked = sessionStorage.getItem(ACCOUNT_DELETED_KEY) === '1';
+    if (params.get('conta') === 'eliminada' && !marked) {
       router.replace('/');
-      return () => cancelAnimationFrame(frame);
+      return;
     }
-    if (sessionStorage.getItem(ACCOUNT_DELETED_KEY) === '1') {
-      sessionStorage.removeItem(ACCOUNT_DELETED_KEY);
-      reveal();
-      return () => cancelAnimationFrame(frame);
-    }
+    if (!marked) return;
+    sessionStorage.removeItem(ACCOUNT_DELETED_KEY);
+    frame = requestAnimationFrame(() => setShow(true));
+    if (params.get('conta') === 'eliminada') router.replace('/');
+    return () => cancelAnimationFrame(frame);
   }, [params, router]);
 
   return (

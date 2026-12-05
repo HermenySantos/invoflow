@@ -117,6 +117,7 @@ export default function ReceiptDetailPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   /* Set before the first await, so a double tap sends one DELETE even before isDeleting re-renders */
   const deletingRef = useRef(false);
+  const confirmingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const saveWait = useRetryCountdown();
   const showSaveError = (err: unknown) => {
@@ -386,7 +387,7 @@ export default function ReceiptDetailPage() {
   }, [document]);
 
   const handleConfirm = async () => {
-    if (!document || document.id !== routeId) return;
+    if (!document || document.id !== routeId || confirmingRef.current) return;
     const chosen = isConcreteDocumentType(document.document_type)
       ? document.document_type!
       : confirmType;
@@ -408,7 +409,8 @@ export default function ReceiptDetailPage() {
       ? { status: 'ready' as const }
       : { document_type: chosen, status: 'ready' as const };
     const confirmed = mismatch && canOverride ? { ...payload, accept_series_mismatch: true } : payload;
-    
+    confirmingRef.current = true;
+
     try {
       setIsSaving(true);
       setError(null);
@@ -420,6 +422,7 @@ export default function ReceiptDetailPage() {
       showSaveError(err);
     } finally {
       setIsSaving(false);
+      confirmingRef.current = false;
     }
   };
 

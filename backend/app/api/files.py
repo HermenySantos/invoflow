@@ -3,9 +3,13 @@ File serving endpoints for mock mode.
 In production, files are served directly from R2 via presigned URLs.
 """
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
 from app.core.rate_limit import RATE_LIMITS, limiter
+from app.services.account_delete import account_was_deleted
 from app.services.storage import MAX_FILE_SIZE, get_storage_service, verify_mock_signature
 
 router = APIRouter()
@@ -70,6 +74,7 @@ async def mock_upload(
     storage_key: str,
     expires: int = Query(0),
     signature: str = Query(""),
+    db: Session = Depends(get_db),
 ):
     """
     Handle mock file uploads.
@@ -81,6 +86,13 @@ async def mock_upload(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Mock upload only available in mock mode",
+        )
+
+    owner = storage_key.split("/", 1)[0]
+    if account_was_deleted(db, owner):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Esta conta foi eliminada.",
         )
 
     if not verify_mock_signature(storage_key, expires, signature):

@@ -95,7 +95,8 @@ export default function ReceiptsPage() {
       setDocuments(data.documents);
       if (data.documents.length > 0) setHasSeenDocuments(true);
     } catch (err) {
-      setError("Não foi possível carregar os recibos.");
+      const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status: unknown }).status) : 0;
+      setError(status === 410 ? 'Esta conta foi eliminada.' : 'Não foi possível carregar os recibos.');
       console.error(err);
     } finally {
       setIsLoading(false);
