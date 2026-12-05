@@ -1,5 +1,7 @@
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { ptPT } from '@clerk/localizations';
 
 const ClerkProvider = vi.fn(({ children }: { children: ReactNode }) => children);
@@ -35,11 +37,27 @@ describe('Clerk sign-in and sign-up language', () => {
     vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_placeholder');
     vi.resetModules();
     const { default: RootLayout } = await import('@/app/layout');
+    const { clerkLocalization } = await import('@/lib/clerkLocalization');
 
     const provider = findClerkProvider(RootLayout({ children: null }));
 
     expect(provider).not.toBeNull();
-    expect((provider!.props as { localization?: unknown }).localization).toBe(ptPT);
-    expect(ptPT.locale).toBe('pt-PT');
+    const localization = (provider!.props as { localization?: typeof clerkLocalization }).localization;
+    expect(localization).toBe(clerkLocalization);
+    expect(localization?.locale).toBe('pt-PT');
+    expect(localization?.formFieldInputPlaceholder__signUpPassword).toBe('Crie uma palavra-passe');
+    expect(localization?.signUp?.protectCheck?.title).toBe('A verificar o pedido');
+    expect(localization?.signUp?.protectCheck?.subtitle).toBe(
+      'Aguarde enquanto verificamos o pedido.',
+    );
+    expect(localization?.signIn?.protectCheck?.title).toBe('A verificar o pedido');
+    expect(ptPT.formFieldInputPlaceholder__signUpPassword).toBeUndefined();
+    expect(localization?.formFieldInputPlaceholder__password).toBe(ptPT.formFieldInputPlaceholder__password);
+
+    const signUp = readFileSync(
+      path.resolve(__dirname, '../../app/sign-up/[[...sign-up]]/page.tsx'),
+      'utf8',
+    );
+    expect(signUp).toContain('Criar conta');
   });
 });

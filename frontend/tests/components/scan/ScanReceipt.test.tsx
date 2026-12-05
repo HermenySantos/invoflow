@@ -161,6 +161,17 @@ describe('ScanReceipt keeps one 429 region on /scan (ARIA22, QA S-1)', () => {
   });
 });
 
+describe('ScanReceipt after a file is chosen', () => {
+  it('says to press Carregar, instead of starting the upload on its own', () => {
+    render(<ScanReceipt />);
+    const input = document.querySelector('input[type="file"][accept="image/*,application/pdf"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([new Uint8Array([1])], 'nota.png', { type: 'image/png' })] } });
+    const hint = screen.getByText('O ficheiro está selecionado. Toque em Carregar para o enviar.');
+    expect(screen.getByRole('button', { name: 'Carregar' })).toHaveAccessibleDescription(hint.textContent);
+    expect(api.uploadFile).not.toHaveBeenCalled();
+  });
+});
+
 describe('ScanReceipt on a phone', () => {
   it('opens the rear camera from "Fotografar" and the file picker from the other button', () => {
     render(<ScanReceipt />);

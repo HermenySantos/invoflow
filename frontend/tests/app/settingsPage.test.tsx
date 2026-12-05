@@ -3,7 +3,7 @@ import path from 'node:path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPage from '@/app/settings/page';
-import { DeleteAccountSheet, isDeleteConfirmed } from '@/components/settings/DeleteAccountSheet';
+import { DELETE_ACCOUNT_BODY, DeleteAccountSheet, isDeleteConfirmed } from '@/components/settings/DeleteAccountSheet';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
 import { hardNavigate } from '@/lib/navigate';
@@ -60,6 +60,10 @@ describe('/settings', () => {
     expect(screen.queryByText('Nome')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Zona de perigo' })).toHaveClass('text-sm', 'font-semibold');
+    expect(screen.getByRole('link', { name: 'Enviar feedback' })).toHaveAttribute(
+      'href',
+      'mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow',
+    );
   });
 
   it('links bottom-nav Conta to /settings, with no header avatar link and no Sair button', async () => {
@@ -109,8 +113,7 @@ describe('/settings', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('stops account deletion at step 1 with the placeholder body, since no delete API exists', async () => {
-    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+  it('keeps account deletion on step 1 unless NEXT_PUBLIC_ACCOUNT_DELETE=1', async () => {
     signInDemo();
     renderSettings();
 
@@ -119,11 +122,31 @@ describe('/settings', () => {
     fireEvent.click(trigger);
 
     const dialog = screen.getByRole('alertdialog', { name: 'Eliminar a conta?' });
-    expect(dialog).toHaveAccessibleDescription('[O que acontece aos recibos após eliminar a conta — a confirmar]');
+    expect(dialog).toHaveAccessibleDescription(DELETE_ACCOUNT_BODY);
     const continuar = screen.getByRole('button', { name: 'Continuar' });
     expect(continuar).toBeDisabled();
     expect(continuar).toHaveAccessibleDescription('A eliminação de conta ainda não está disponível.');
     expect(screen.queryByLabelText('Escreva ELIMINAR para confirmar')).not.toBeInTheDocument();
+  });
+
+  it('with NEXT_PUBLIC_ACCOUNT_DELETE=1, confirms ELIMINAR and sends DELETE /api/account', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    vi.mocked(global.fetch).mockResolvedValue(new Response(null, { status: 204 }));
+    signInDemo();
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Eliminar conta' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar conta' }));
+    });
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/account',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    expect(hardNavigate).toHaveBeenCalledWith('/?conta=eliminada');
   });
 
   it('sends a signed-out visitor to /sign-in?next=/settings', async () => {

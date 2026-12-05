@@ -5,7 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 import { api, Document, AuditEntry, AuditTrailResponse } from '@/lib/api';
-import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
+import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, confirmTypeForReview, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
+import { portugueseNifDigits } from '@/lib/nif';
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { saveErrorMessage } from '@/lib/saveError';
@@ -245,7 +246,7 @@ export default function ReceiptDetailPage() {
         }
         setDocument(data);
         setEditData(initialReviewEdit(data));
-        setConfirmType(isConcreteDocumentType(data.document_type) ? data.document_type! : 'unclassified');
+        setConfirmType(confirmTypeForReview(data));
       } catch (err) {
         if (cancelled || seq !== loadSeq.current) return;
         setDocument(null);
@@ -278,7 +279,7 @@ export default function ReceiptDetailPage() {
         if (data.status === 'processing') return;
         setDocument(data);
         setEditData(initialReviewEdit(data));
-        setConfirmType(isConcreteDocumentType(data.document_type) ? data.document_type! : 'unclassified');
+        setConfirmType(confirmTypeForReview(data));
       } catch {
         // Next tick retries.
       }
@@ -885,6 +886,9 @@ export default function ReceiptDetailPage() {
                     placeholder="Quem emitiu o recibo?"
                     className="input"
                   />
+                  {portugueseNifDigits(document.vendor_nif) ? (
+                    <p className="mt-1 text-sm text-[var(--ff-text-muted)]">NIF {portugueseNifDigits(document.vendor_nif)}</p>
+                  ) : null}
                 </div>
 
                 <PtDateInput
@@ -989,6 +993,13 @@ export default function ReceiptDetailPage() {
                       <p className="font-semibold text-gray-900 truncate">
                         {document.vendor_name || <span className="text-[var(--ff-text-muted)]">Não detetado</span>}
                       </p>
+                      {portugueseNifDigits(document.vendor_nif) ? (
+                        <p className="text-sm text-[var(--ff-text-muted)]">NIF {portugueseNifDigits(document.vendor_nif)}</p>
+                      ) : null}
+                      {typeof document.field_confidence?.vendor_name === 'number' &&
+                      document.field_confidence.vendor_name < 50 ? (
+                        <p className="text-sm text-amber-800">Confirme o fornecedor.</p>
+                      ) : null}
                     </div>
                   </div>
 
@@ -1032,8 +1043,11 @@ export default function ReceiptDetailPage() {
                 {(() => {
                   const catInfo = getExpenseCategoryInfo(document.expense_category);
                   const IconComp = ICON_MAP[catInfo.icon] || Tag;
+                  const categoryMissing = !document.expense_category || document.expense_category === 'other';
+                  const categoryLabel = document.expense_category ? catInfo.label : 'Sem categoria';
                   // aria-disabled rather than disabled: the sheet hands focus back here while the pick saves
                   return (
+                    <>
                     <button
                       onClick={() => !isSavingCategory && setShowCategoryPicker(true)}
                       aria-disabled={isSavingCategory}
@@ -1041,7 +1055,7 @@ export default function ReceiptDetailPage() {
                     >
                       <IconComp className={`w-5 h-5 ${catInfo.textColor} flex-shrink-0`} />
                       <span className={`font-medium ${catInfo.textColor} flex-1 text-left`}>
-                        {catInfo.label}
+                        {categoryLabel}
                       </span>
                       {isSavingCategory ? (
                         <Loader2 className={`w-4 h-4 ${catInfo.textColor} animate-spin`} />
@@ -1049,6 +1063,12 @@ export default function ReceiptDetailPage() {
                         <ChevronDown className={`w-4 h-4 ${catInfo.textColor}`} />
                       )}
                     </button>
+                    {categoryMissing ? (
+                      <p className="px-1 text-sm text-[var(--ff-text-muted)]">
+                        A categoria de despesa ainda não está atribuída.
+                      </p>
+                    ) : null}
+                    </>
                   );
                 })()}
 
@@ -1314,6 +1334,11 @@ export default function ReceiptDetailPage() {
                       Sugestão: {documentTypeLabel(document.suggested_type)}
                     </p>
                   ) : null}
+                  {!isConcreteDocumentType(confirmChosen) ? (
+                    <p id="confirm-type-hint" className="text-sm text-amber-800">
+                      Escolha o tipo de documento para confirmar.
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               {confirmSeriesMismatch ? (
@@ -1339,6 +1364,7 @@ export default function ReceiptDetailPage() {
                 {...softDisabled(isSaving || saveWait.seconds !== null)}
                 onClick={handleConfirm}
                 disabled={!isConcreteDocumentType(confirmChosen) || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
+                aria-describedby={!isConcreteDocumentType(confirmChosen) ? 'confirm-type-hint' : undefined}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >
                 {isSaving ? (

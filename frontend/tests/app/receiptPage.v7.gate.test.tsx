@@ -95,17 +95,16 @@ describe('receipt page gate 7', () => {
     getUseParamsMock().mockImplementation(() => ({ id: 'doc-v6' }));
   });
 
-  it('shows a suggestion as text and never as a control', async () => {
+  it('preselects the suggestion and does not turn the suggestion text into a control', async () => {
     renderPage();
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    expect(confirm).toBeDisabled();
+    expect(confirm).toBeEnabled();
+    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('FT');
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getAllByText('Sugestão: Fatura')[0]);
-    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('unclassified');
-    fireEvent.click(confirm);
-    expect(updateDocument).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('FT');
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     expect(screen.getByLabelText('N.º da fatura')).toHaveValue('');

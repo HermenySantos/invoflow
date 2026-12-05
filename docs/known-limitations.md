@@ -1,6 +1,6 @@
 # Known limitations
 
-Suggestions on a receipt are inert text. They never set the document type or the number, and nothing on the review screen applies them in one tap.
+A suggested document type is preselected on the confirmation control, so the person can confirm it. The suggestion does not fill the edit form and does not fill the invoice number. A number stays a suggestion until the person types it.
 
 ## Series token
 

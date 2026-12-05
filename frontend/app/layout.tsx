@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { IBM_Plex_Sans, Inter } from 'next/font/google';
 import { ClerkProvider } from '@clerk/nextjs';
-import { ptPT } from '@clerk/localizations';
+import { clerkLocalization } from '@/lib/clerkLocalization';
 import './globals.css';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -65,7 +65,7 @@ export default function RootLayout({
   return (
     <html lang="pt-PT" className={`${plex.variable} ${inter.variable}`}>
       <body>
-        {clerkEnabled ? <ClerkProvider localization={ptPT} signInUrl={CLERK_SIGN_IN_URL} signUpUrl={CLERK_SIGN_UP_URL}>{app}</ClerkProvider> : app}
+        {clerkEnabled ? <ClerkProvider localization={clerkLocalization} signInUrl={CLERK_SIGN_IN_URL} signUpUrl={CLERK_SIGN_UP_URL}>{app}</ClerkProvider> : app}
       </body>
     </html>
   );

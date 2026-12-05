@@ -192,6 +192,12 @@ export function ScanReceipt() {
               </div>
             )}
 
+            {state === 'preview' && (
+              <p id="upload-ready-hint" className="text-sm text-gray-600">
+                O ficheiro está selecionado. Toque em Carregar para o enviar.
+              </p>
+            )}
+
             {state !== 'success' && (
               <div className="flex gap-3">
                 <button
@@ -205,6 +211,7 @@ export function ScanReceipt() {
                 <button
                   {...softDisabled(state === 'uploading' || uploadWait.seconds !== null)}
                   onClick={handleUpload}
+                  aria-describedby={state === 'preview' ? 'upload-ready-hint' : undefined}
                   className={clsx(
                     'btn-primary btn-lg flex-1 flex items-center justify-center gap-2',
                     state === 'uploading' && 'opacity-75'

@@ -6,12 +6,15 @@ import { ModalLayer } from '@/components/layout/ModalLayer';
 
 export const DELETE_CONFIRM_WORD = 'ELIMINAR';
 
+export const DELETE_ACCOUNT_BODY =
+  'Eliminar a conta apaga os documentos, os ficheiros guardados e os dados desta conta. Não dá para anular.';
+
 /** Exact, case-sensitive match: no trimming, so a trailing space does not confirm. */
 export const isDeleteConfirmed = (typed: string) => typed === DELETE_CONFIRM_WORD;
 
 interface DeleteAccountSheetProps {
   onClose: () => void;
-  /** Calls the delete-account API. There is none yet, so the flow stops at step 1 until one is passed. */
+  /** Calls DELETE /api/account. The button stays on step 1 until this is passed and NEXT_PUBLIC_ACCOUNT_DELETE=1. */
   onDelete?: () => Promise<void>;
   onDeleted: () => void;
 }
@@ -59,12 +62,8 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
 
         {step === 1 ? (
           <>
-            {/* Placeholder until the retention copy is confirmed. Must not become a legal or retention claim here. */}
-            <p
-              id="delete-account-body"
-              className="mt-3 rounded-[var(--ff-radius)] border border-dashed border-[var(--ff-border)] p-3 text-sm text-[var(--ff-text-muted)]"
-            >
-              [O que acontece aos recibos após eliminar a conta — a confirmar]
+            <p id="delete-account-body" className="mt-3 text-sm text-[var(--ff-text-muted)]">
+              {DELETE_ACCOUNT_BODY}
             </p>
             {!enabled && (
               <p id="delete-account-unavailable" className="mt-3 text-sm text-[var(--ff-text-muted)]">

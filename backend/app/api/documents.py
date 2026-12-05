@@ -115,6 +115,13 @@ def parse_field_confidence(ocr_raw_response: Optional[str], overall_confidence: 
     try:
         data = json.loads(ocr_raw_response)
         
+        # Open-source extractor: a weak merchant guess is not a confident field.
+        if data.get("extractor") == "oss-pt":
+            fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
+            if fields.get("vendor_low_certainty"):
+                return FieldConfidence(vendor_name=40.0)
+            return None
+
         # Check if this is mock data
         if data.get("mock"):
             # Generate mock field confidence based on overall confidence

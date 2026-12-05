@@ -53,6 +53,21 @@ def verify_mock_signature(storage_key: str, expires: int, signature: str) -> boo
     return hmac.compare_digest(_mock_signature(storage_key, expires), signature)
 
 
+def user_storage_prefix(clerk_id: str) -> str:
+    """Folder prefix for one Clerk user. Rejects anything that could escape it."""
+    if (
+        not isinstance(clerk_id, str)
+        or not clerk_id
+        or clerk_id != clerk_id.strip()
+        or "/" in clerk_id
+        or "\\" in clerk_id
+        or ".." in clerk_id
+        or clerk_id.startswith(".")
+    ):
+        raise ValueError("unsafe storage prefix")
+    return f"{clerk_id}/"
+
+
 def _validate_storage_key(storage_key: str, base_dir: Path) -> Path:
     """
     Validate storage key to prevent path traversal attacks.
@@ -199,6 +214,68 @@ class StorageService:
         except ValueError:
             return None
         return None
+
+    def list_prefix(self, prefix: str) -> list[str]:
+        """Object keys under prefix. prefix must be `{clerk_id}/`."""
+        prefix = user_storage_prefix(prefix[:-1] if prefix.endswith("/") else prefix)
+        if self.mock_mode:
+            root = MOCK_STORAGE_DIR.resolve()
+            folder = _validate_storage_key(prefix, MOCK_STORAGE_DIR)
+            if not folder.is_dir():
+                return []
+            keys: list[str] = []
+            for path in folder.rglob("*"):
+                if not path.is_file():
+                    continue
+                key = path.resolve().relative_to(root).as_posix()
+                if key.startswith(prefix):
+                    keys.append(key)
+            return keys
+
+        if not self.s3_client:
+            return []
+        keys = []
+        token = None
+        while True:
+            kwargs = {"Bucket": self.bucket_name, "Prefix": prefix}
+            if token:
+                kwargs["ContinuationToken"] = token
+            response = self.s3_client.list_objects_v2(**kwargs)
+            for obj in response.get("Contents") or []:
+                key = obj.get("Key") or ""
+                if key.startswith(prefix) and ".." not in key.split("/"):
+                    keys.append(key)
+            if not response.get("IsTruncated"):
+                break
+            token = response.get("NextContinuationToken")
+            if not token:
+                break
+        return keys
+
+    def delete_prefix(self, prefix: str) -> list[str]:
+        """Delete every object under prefix. Returns keys that are still there."""
+        prefix = user_storage_prefix(prefix[:-1] if prefix.endswith("/") else prefix)
+        failed: list[str] = []
+        for key in self.list_prefix(prefix):
+            if not key.startswith(prefix) or ".." in key.split("/"):
+                failed.append(key)
+                continue
+            if not self.delete_file(key) and self.file_exists(key):
+                failed.append(key)
+        if self.mock_mode and not failed:
+            folder = _validate_storage_key(prefix, MOCK_STORAGE_DIR)
+            if folder.is_dir():
+                for path in sorted(folder.rglob("*"), reverse=True):
+                    if path.is_dir():
+                        try:
+                            path.rmdir()
+                        except OSError:
+                            pass
+                try:
+                    folder.rmdir()
+                except OSError:
+                    pass
+        return failed
 
     def delete_file(self, storage_key: str) -> bool:
         if self.mock_mode:

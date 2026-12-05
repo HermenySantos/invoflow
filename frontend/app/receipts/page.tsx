@@ -365,6 +365,7 @@ export default function ReceiptsPage() {
                 const date = formatDate(doc.document_date || doc.created_at);
                 const amount = formatCurrency(doc.gross_amount);
                 const catInfo = getExpenseCategoryInfo(doc.expense_category);
+                const categoryLabel = doc.expense_category ? catInfo.label : 'Sem categoria';
                 const CatIcon = ICON_MAP[catInfo.icon] || Tag;
                 const hasError = doc.validation_warnings?.some(
                   (w) => w.severity === "error",
@@ -403,7 +404,7 @@ export default function ReceiptsPage() {
                     <Link
                       href={`/receipts/${doc.id}`}
                       className="card p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors"
-                      aria-label={`${vendorName}, ${date}, ${amount}, ${catInfo.label}, Estado: ${statusInfo.label}${linkedAtAria}${linkNotice}${reviewAria}${clashAria}`}
+                      aria-label={`${vendorName}, ${date}, ${amount}, ${categoryLabel}, Estado: ${statusInfo.label}${linkedAtAria}${linkNotice}${reviewAria}${clashAria}`}
                     >
                       {/* Category icon */}
                       <div
@@ -446,7 +447,7 @@ export default function ReceiptsPage() {
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className={`${catInfo.textColor} text-xs`}>
-                              {catInfo.label}
+                              {categoryLabel}
                             </span>
                           </div>
                           {linkedAtPair ? (

@@ -34,6 +34,47 @@ def test_nif_labeled():
     assert extract_portuguese_nif("Contribuinte 500829993") == "500829993"
 
 
+CAFE_EXEMPLO = """
+TESTE INVOFLOW - NAO E FATURA REAL
+Cafe Exemplo Lda
+NIF 999999990
+24/11/2026
+Total 2,00 EUR
+IVA 23% 0,37 EUR
+"""
+
+
+def test_test_banner_is_not_the_merchant():
+    """600x900 smoke-test receipt: disclaimer, then the company beside the NIF."""
+    fields = extract_fields(CAFE_EXEMPLO)
+    assert fields.vendor_name == "Cafe Exemplo Lda"
+    assert fields.vendor_low_certainty is False
+    assert fields.vendor_nif == "999999990"
+    assert fields.document_date == date(2026, 11, 24)
+    assert fields.gross_amount == Decimal("2.00")
+    assert fields.vat_amount == Decimal("0.37")
+    assert fields.vat_rate == Decimal("23.00")
+
+
+def test_company_suffix_beats_a_plain_header():
+    fields = extract_fields("PROMOCAO DE NATAL\nPadaria Exemplo S.A.\nNIF 123456002\nTotal 1,00")
+    assert fields.vendor_name == "Padaria Exemplo S.A."
+    assert fields.vendor_low_certainty is False
+
+
+def test_low_certainty_merchant_caps_confidence():
+    fields = extract_fields("Loja do Bairro\nTotal 10,00 EUR\nIVA 2,30")
+    assert fields.vendor_name == "Loja do Bairro"
+    assert fields.vendor_low_certainty is True
+    assert fields.confidence <= 60
+    from app.api.documents import parse_field_confidence
+    from app.services.ocr_extract import extracted_to_json
+
+    parsed = parse_field_confidence(extracted_to_json(fields), fields.confidence)
+    assert parsed is not None
+    assert parsed.vendor_name == 40.0
+
+
 def test_extract_continente_receipt():
     fields = extract_fields(SAMPLE)
     assert fields.vendor_name and "CONTINENTE" in fields.vendor_name.upper()

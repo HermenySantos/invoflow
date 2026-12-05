@@ -106,7 +106,7 @@ def validate_document(doc: Document) -> list[dict]:
     if not doc.expense_category or doc.expense_category == "other":
         warnings.append({
             "code": "uncategorized",
-            "message": "Categoria de despesa não atribuída",
+            "message": "Categoria de despesa ainda por escolher. Confirmar o documento não a atribui.",
             "severity": WARNING_SEVERITY_INFO,
             "field": "expense_category",
         })
@@ -226,7 +226,10 @@ def validate_period_documents(
     if uncategorized:
         warnings.append({
             "code": "uncategorized_documents",
-            "message": f"{len(uncategorized)} documento(s) sem categoria atribuída",
+            "message": (
+                f"{len(uncategorized)} documento(s) ainda sem categoria de despesa. "
+                "Confirmar o documento não atribui a categoria."
+            ),
             "severity": WARNING_SEVERITY_INFO,
         })
 

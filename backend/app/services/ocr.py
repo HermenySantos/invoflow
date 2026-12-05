@@ -80,6 +80,8 @@ class OCRResult:
     suggested_invoice_number: Optional[str] = None
     # Raw AT code (PF, OR, …) when it is not one of the types we confirm.
     at_document_type: Optional[str] = None
+    # The merchant name came from a weak first-line guess.
+    vendor_low_certainty: bool = False
 
 
 def tesseract_available() -> bool:
@@ -789,11 +791,16 @@ def _apply_invoice_qr(result: OCRResult, qr: InvoiceQR) -> OCRResult:
     result.vat_rate = qr.vat_rate
     printed_negative = _absolute_amounts(result)
     result.error = None
-    result.confidence = max(result.confidence, 95.0)
+    uncertain_vendor = bool(result.vendor_low_certainty)
+    if uncertain_vendor:
+        # Amounts may come from the QR. A guessed merchant must not read as 95%.
+        result.confidence = min(result.confidence, 60.0)
+    else:
+        result.confidence = max(result.confidence, 95.0)
     # Everything but the vendor name came from the issuer, so only a missing
     # name still needs a person. A QR with no base leaves the OCR net in
     # place, and that net has to agree with the QR total.
-    result.needs_review = not result.vendor_name or not concrete or printed_negative
+    result.needs_review = not result.vendor_name or not concrete or printed_negative or uncertain_vendor
     if not qr_has_base and not _qr_net_agrees(result.net_amount, result.vat_amount, result.gross_amount):
         result.needs_review = True
     # Mock invents the vendor name, so a QR on that path still waits for a person.
@@ -833,6 +840,7 @@ def _fields_to_result(fields: ExtractedFields, text: str, backend: str) -> OCRRe
         gross_amount=fields.gross_amount,
         vat_rate=fields.vat_rate,
         confidence=fields.confidence,
+        vendor_low_certainty=fields.vendor_low_certainty,
         raw_response=extracted_to_json(
             fields,
             extra={
@@ -891,6 +899,9 @@ def _merge_fields(base: ExtractedFields, overlay: ExtractedFields) -> ExtractedF
     merged.invoice_number = None
     merged.suggested_type = base.suggested_type
     merged.suggested_invoice_number = base.suggested_invoice_number
+    merged.vendor_low_certainty = (
+        overlay.vendor_low_certainty if overlay.vendor_name else base.vendor_low_certainty
+    )
     filled = sum(
         1
         for value in (
@@ -903,6 +914,8 @@ def _merge_fields(base: ExtractedFields, overlay: ExtractedFields) -> ExtractedF
         if value is not None
     )
     merged.confidence = min(95.0, max(base.confidence, 20.0 * filled))
+    if merged.vendor_low_certainty:
+        merged.confidence = min(merged.confidence, 60.0)
     merged.needs_review = True
     return merged
 

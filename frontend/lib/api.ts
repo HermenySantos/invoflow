@@ -236,6 +236,17 @@ class ApiClient {
     return { blob, filename: match?.[1] || 'Invoflow_meus_dados.zip' };
   }
 
+  /** Permanently erase the signed-in account. The button is gated by NEXT_PUBLIC_ACCOUNT_DELETE. */
+  async deleteAccount() {
+    const response = await fetch(`${API_BASE}/account`, {
+      method: 'DELETE',
+      headers: await this.authHeaders(),
+    });
+    if (!response.ok) {
+      throw await apiErrorFrom(response, 'Account delete failed');
+    }
+  }
+
   // VAT on Sales
   async upsertVatSales(data: {
     period_type: 'month' | 'quarter';

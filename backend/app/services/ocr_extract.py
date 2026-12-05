@@ -187,11 +187,23 @@ SKIP_VENDOR = re.compile(
     r"http|email|rua|av\.|avenida|pt-|portugal)\b",
     re.IGNORECASE,
 )
+# Test banners and disclaimers are not the merchant, even when they are the first line.
+_DISCLAIMER_LINE = re.compile(
+    r"(?i)(?:\bteste\b|n[aã]o\s+[eé]\s+(?:uma?\s+)?(?:fatura|factura|recibo)|"
+    r"\bdisclaimer\b|fict[ií]ci|sem\s+valor|documento\s+de\s+teste|n[aã]o\s+[eé]\s+real)"
+)
+# Company suffixes, or the line next to the NIF, beat a bare header.
+_COMPANY_SUFFIX = re.compile(
+    r"(?i)(?:\b(?:lda\.?|limitada|unipessoal|sgps|crl|ltd\.?|gmbh|inc\.?|llc)\b|\bS\.\s?A\.?\b|\bSA\b)"
+)
 
 
 @dataclass
 class ExtractedFields:
     vendor_name: Optional[str] = None
+    # True when the name is only the first plausible line, with no company
+    # suffix and no NIF beside it. Confidence is capped in that case.
+    vendor_low_certainty: bool = False
     vendor_nif: Optional[str] = None
     invoice_number: Optional[str] = None
     document_date: Optional[date] = None
@@ -733,19 +745,62 @@ def _safe_date(year: int, month: int, day: int) -> Optional[date]:
     return parsed
 
 
-def _guess_vendor(lines: list[str]) -> Optional[str]:
-    for line in lines[:12]:
-        cleaned = re.sub(r"\s+", " ", line).strip(" -·•|")
-        if len(cleaned) < 3 or len(cleaned) > 80:
-            continue
-        if SKIP_VENDOR.match(cleaned):
-            continue
-        if re.fullmatch(r"[\d\s./:-]+", cleaned):
-            continue
-        if MONEY.search(cleaned) and not re.search(r"[A-Za-zÀ-ú]{3,}", cleaned):
-            continue
-        return cleaned[:255]
-    return None
+def _vendor_candidate(line: str) -> Optional[str]:
+    cleaned = re.sub(r"\s+", " ", line).strip(" -·•|")
+    if len(cleaned) < 3 or len(cleaned) > 80:
+        return None
+    if SKIP_VENDOR.match(cleaned) or _DISCLAIMER_LINE.search(cleaned):
+        return None
+    if re.fullmatch(r"[\d\s./:-]+", cleaned):
+        return None
+    if MONEY.search(cleaned) and not re.search(r"[A-Za-zÀ-ú]{3,}", cleaned):
+        return None
+    return cleaned[:255]
+
+
+def _nif_line_indexes(lines: list[str]) -> list[int]:
+    indexes: list[int] = []
+    for index, line in enumerate(lines):
+        if NIF_LABELED.search(line) or extract_portuguese_nif(line):
+            indexes.append(index)
+    return indexes
+
+
+def _guess_vendor(lines: list[str]) -> tuple[Optional[str], bool]:
+    """(name, low_certainty).
+
+    A company suffix (Lda, S.A., Unipessoal, SA, …) wins. Otherwise the
+    candidate just above the NIF wins. A leftover first line is low certainty.
+    """
+    window = lines[:12]
+    candidates = [
+        (index, name)
+        for index, line in enumerate(window)
+        if (name := _vendor_candidate(line))
+    ]
+    if not candidates:
+        return None, False
+    nif_indexes = _nif_line_indexes(window)
+
+    def lines_above_nif(index: int) -> Optional[int]:
+        above = [nif - index for nif in nif_indexes if nif > index]
+        return min(above) if above else None
+
+    suffixed = [(index, name) for index, name in candidates if _COMPANY_SUFFIX.search(name)]
+    if suffixed:
+        suffixed.sort(key=lambda item: (lines_above_nif(item[0]) or 99, item[0]))
+        return suffixed[0][1], False
+
+    adjacent = [
+        (index, name)
+        for index, name in candidates
+        if (distance := lines_above_nif(index)) is not None and distance <= 4
+    ]
+    if adjacent:
+        adjacent.sort(key=lambda item: (lines_above_nif(item[0]) or 99, item[0]))
+        return adjacent[0][1], False
+
+    return candidates[0][1], True
 
 
 def _nearest_vat_rate(rate: Decimal) -> Optional[Decimal]:
@@ -765,7 +820,7 @@ def extract_fields(text: str) -> ExtractedFields:
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     credit = False
-    result.vendor_name = _guess_vendor(lines)
+    result.vendor_name, result.vendor_low_certainty = _guess_vendor(lines)
     result.vendor_nif = extract_portuguese_nif(text)
     result.document_date, ambiguous_date = _choose_date(text)
 
@@ -842,6 +897,8 @@ def extract_fields(text: str) -> ExtractedFields:
         if value is not None
     )
     result.confidence = min(95.0, 20.0 * filled)
+    if result.vendor_low_certainty:
+        result.confidence = min(result.confidence, 60.0)
     # No AT QR on this path, so the row always waits for a person.
     result.needs_review = True
     del ambiguous_date, printed_minus, amounts_conflict, filled

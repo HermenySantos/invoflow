@@ -295,6 +295,15 @@ def _export(client: TestClient, w: World) -> list[httpx.Response]:
     return [r]
 
 
+@attack("DELETE", "/api/account")
+def _account_delete(client: TestClient, w: World) -> list[httpx.Response]:
+    # B erases B. A's documents, files and rows must stay.
+    r = client.delete("/api/account", headers=w.b)
+    assert r.status_code == 204
+    assert r.content == b""
+    return [r]
+
+
 @attack("GET", "/api/account/export")
 def _account_export(client: TestClient, w: World) -> list[httpx.Response]:
     r = client.get("/api/account/export", headers=w.b)

@@ -76,17 +76,16 @@ describe('receipt page gate 6', () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt());
   });
 
-  it('does not preselect a type or a cited number, and confirm stays disabled', async () => {
+  it('preselects the suggested type for confirmation and leaves the number empty', async () => {
     renderPage();
 
     const confirm = await screen.findByRole('button', { name: 'Está correto' });
-    expect(confirm).toBeDisabled();
-    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('unclassified');
+    expect(confirm).toBeEnabled();
+    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('FT');
+    expect(screen.queryByText('Escolha o tipo de documento para confirmar.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
-
-    fireEvent.click(confirm);
-    expect(updateDocument).not.toHaveBeenCalled();
+    expect(screen.getByText('NIF 123456002')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     expect(screen.getByLabelText('Tipo de documento')).toHaveValue('unclassified');
@@ -122,6 +121,15 @@ describe('receipt page gate 6', () => {
       document_type: 'NC',
       status: 'ready',
     });
+  });
+
+  it('explains why Está correto is disabled when no type is suggested', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(receipt({ suggested_type: null }));
+    renderPage();
+    const confirm = await screen.findByRole('button', { name: 'Está correto' });
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAccessibleDescription('Escolha o tipo de documento para confirmar.');
+    expect(screen.getByLabelText('Tipo de documento')).toHaveValue('unclassified');
   });
 
   it('keeps Está correto for a receipt that already has a concrete type', async () => {

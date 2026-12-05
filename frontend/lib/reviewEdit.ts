@@ -229,6 +229,19 @@ export function linkedRetypeBlocked(
   return !!linkedPair.document_type && chosenType !== linkedPair.document_type;
 }
 
+/**
+ * Confirmation control. A concrete suggestion is preselected so the person
+ * only confirms. The edit form stays on Por classificar (initialReviewEdit).
+ */
+export function confirmTypeForReview(document: {
+  document_type?: string | null;
+  suggested_type?: string | null;
+}): string {
+  if (isConcreteDocumentType(document.document_type)) return document.document_type!;
+  if (isConcreteDocumentType(document.suggested_type)) return document.suggested_type!;
+  return 'unclassified';
+}
+
 /** Prefill the review form. A suggestion never fills the type or the number. */
 export function initialReviewEdit(document: {
   vendor_name?: string | null;

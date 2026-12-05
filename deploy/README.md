@@ -82,6 +82,10 @@ alias dc='docker compose -f docker-compose.prod.yml --env-file .env'
 | Restore (replaces the data) | `dc exec backup restore.sh invoflow-YYYYmmdd-HHMMSS.dump --yes` |
 | Roll back the app | `sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=<older sha>/' .env && dc up -d` |
 
+## Account deletion
+
+Eliminar conta in Definições erases that account: document rows (including hidden receipts), stored files under the Clerk user id, VAT-on-sales rows, e-Fatura rows, audit rows, the user row, and the Clerk user. Hiding one receipt still keeps the file. The browser shows the full flow only when the web image was built with `NEXT_PUBLIC_ACCOUNT_DELETE=1`. `frontend/Dockerfile` defaults that build arg to `1`. The API route is `DELETE /api/account` and does not read the flag. Details: `docs/account-deletion.md`.
+
 ## Health checks
 
 | Path | Use it for | Checks | Answers |

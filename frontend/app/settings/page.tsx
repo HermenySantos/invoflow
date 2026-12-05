@@ -91,6 +91,12 @@ function SettingsContent() {
         >
           Terminar sessão
         </button>
+        <a
+          href="mailto:contacto@invoflow.pt?subject=Feedback%20Invoflow"
+          className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-[var(--ff-accent)] underline-offset-2 hover:underline"
+        >
+          Enviar feedback
+        </a>
       </section>
 
       <section aria-labelledby="data-heading">
@@ -184,7 +190,11 @@ function SettingsContent() {
       )}
 
       {deleteOpen && (
-        <DeleteAccountSheet onClose={() => setDeleteOpen(false)} onDeleted={() => signOut('/?conta=eliminada')} />
+        <DeleteAccountSheet
+          onClose={() => setDeleteOpen(false)}
+          onDelete={() => api.deleteAccount()}
+          onDeleted={() => signOut('/?conta=eliminada')}
+        />
       )}
     </div>
   );
