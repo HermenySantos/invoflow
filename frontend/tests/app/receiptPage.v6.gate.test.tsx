@@ -144,6 +144,10 @@ describe('receipt page gate 6', () => {
     fireEvent.keyDown(select, { key: 'ArrowDown' });
     fireEvent.change(select, { target: { value: 'FS' } });
     expect(confirm).toBeEnabled();
+    const hint = document.getElementById('confirm-type-hint');
+    expect(hint).toHaveTextContent(SUGGESTED_TYPE_HINT);
+    expect(hint).toHaveClass('invisible');
+    expect(confirm.getAttribute('aria-describedby') ?? '').not.toContain('confirm-type-hint');
 
     const tabbable = Array.from(document.querySelectorAll<HTMLElement>('a, button, input, select, textarea')).filter(
       (element) => !element.hasAttribute('disabled') && element.tabIndex !== -1,
@@ -171,7 +175,9 @@ describe('receipt page gate 6', () => {
     const instruction = await screen.findByText('Confirme o fornecedor:');
     expect(instruction.closest('[data-testid="receipt-action-bar"]')).not.toBeNull();
     expect(instruction).toHaveClass('shrink-0', 'whitespace-nowrap');
-    expect(instruction.nextElementSibling).toHaveClass('truncate', 'min-w-0');
+    expect(instruction.closest('p')).toHaveClass('gap-1');
+    expect(instruction.nextElementSibling).toHaveClass('truncate', 'min-w-0', 'font-semibold');
+    expect(instruction.nextElementSibling?.textContent?.startsWith(' ')).toBe(false);
     fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'FS' } });
     expect(screen.getByRole('button', { name: 'Está correto' })).toBeEnabled();
   });

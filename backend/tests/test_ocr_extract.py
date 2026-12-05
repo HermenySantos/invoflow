@@ -272,6 +272,16 @@ def test_plain_nif_in_a_buyer_block_is_not_the_issuer():
     assert extract_portuguese_nif("Contribuinte 500829993") == "500829993"
 
 
+def test_salutation_starts_a_buyer_block():
+    assert extract_portuguese_nif(
+        "Exmo(s) Sr(s)\nMaria Sousa\nNIF: 123456789\nCafe Exemplo Lda\nNIF: 123456002"
+    ) == "123456002"
+    assert extract_portuguese_nif("Exmo. Sr.\nJoao Silva\nNIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exma\nAna Costa\nNIF 123456789\nFornecedor\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmos\nNIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Ex.mo\nNIF: 123456789\nEmitente\nNIF: 123456002") == "123456002"
+
+
 def test_vendor_nif_preferred_over_customer_nif():
     text = "Cliente NIF 123456789 / Fornecedor NIF 123456002"
     assert extract_portuguese_nif(text) == "123456002"

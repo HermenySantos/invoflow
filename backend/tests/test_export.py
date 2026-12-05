@@ -104,6 +104,35 @@ def test_csv_neutralises_formula_cells():
     assert row[header.index("N.º da fatura")] == "'+1+1"
 
 
+def test_null_category_is_sem_categoria_and_outro_stays_outro():
+    from pypdf import PdfReader
+
+    missing = receipt(
+        id="11111111-aaaa-bbbb-cccc-000000000011",
+        expense_category=None,
+        gross_amount=Decimal("13.00"),
+        net_amount=Decimal("13.00"),
+        vat_amount=Decimal("0"),
+        vendor_name="Sem Loja",
+    )
+    chosen = receipt(
+        id="11111111-aaaa-bbbb-cccc-000000000012",
+        expense_category="other",
+        vendor_name="Loja Outro",
+    )
+    archive = export([missing, chosen])
+    rows = read_csv(archive)
+    header = rows[0]
+    category = header.index("Categoria")
+    vendor = header.index("Fornecedor")
+    by_vendor = {row[vendor]: row[category] for row in rows[1:] if row and row[0] not in ("Total", "Avisos")}
+    assert by_vendor["Sem Loja"] == "Sem categoria"
+    assert by_vendor["Loja Outro"] == "Outro"
+    pdf = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(archive.read("summary.pdf"))).pages)
+    assert "Sem categoria" in pdf
+    assert "Outro" in pdf
+
+
 def test_csv_neutralises_disguised_formulas():
     rows = read_csv(export([receipt(
         vendor_name="\u00a0=CMD()",

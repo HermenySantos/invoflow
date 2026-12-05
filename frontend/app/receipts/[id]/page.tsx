@@ -585,14 +585,14 @@ export default function ReceiptDetailPage() {
     !isConcreteDocumentType(document.document_type) &&
     isConcreteDocumentType(document.suggested_type) &&
     !isConcreteDocumentType(confirmChosen);
-  const typeHint = awaitingSuggestion
-    ? SUGGESTED_TYPE_HINT
-    : !isConcreteDocumentType(confirmChosen)
-      ? 'Escolha o tipo de documento para confirmar.'
-      : null;
+  const hintShown = !isConcreteDocumentType(confirmChosen);
+  const hintText =
+    document && isConcreteDocumentType(document.suggested_type)
+      ? SUGGESTED_TYPE_HINT
+      : 'Escolha o tipo de documento para confirmar.';
   const confirmDescribedBy = [
     supplierNeedsConfirm ? 'confirm-supplier-hint' : null,
-    typeHint ? 'confirm-type-hint' : null,
+    hintShown ? 'confirm-type-hint' : null,
   ]
     .filter(Boolean)
     .join(' ') || undefined;
@@ -1335,9 +1335,9 @@ export default function ReceiptDetailPage() {
             ) : (
               <>
               {supplierNeedsConfirm ? (
-                <p id="confirm-supplier-hint" className="mb-3 flex min-w-0 text-sm text-amber-800">
+                <p id="confirm-supplier-hint" className="mb-3 flex min-w-0 gap-1 text-sm text-amber-800">
                   <span className="shrink-0 whitespace-nowrap">Confirme o fornecedor:</span>
-                  <span className="min-w-0 truncate"> {document.vendor_name || 'não detetado'}</span>
+                  <span className="min-w-0 truncate font-semibold">{document.vendor_name || 'não detetado'}</span>
                 </p>
               ) : null}
               {!isConcreteDocumentType(document.document_type) ? (
@@ -1351,7 +1351,7 @@ export default function ReceiptDetailPage() {
                     onChange={(e) => setConfirmType(e.target.value)}
                     className="input"
                     style={awaitingSuggestion ? { borderColor: '#92400E' } : undefined}
-                    aria-describedby={typeHint ? 'confirm-type-hint' : undefined}
+                    aria-describedby={hintShown ? 'confirm-type-hint' : undefined}
                   >
                     <option value="unclassified">Por classificar</option>
                     {DOCUMENT_TYPE_OPTIONS.filter((option) => option.value === document.suggested_type).map((option) => (
@@ -1365,11 +1365,13 @@ export default function ReceiptDetailPage() {
                       </option>
                     ))}
                   </select>
-                  {typeHint ? (
-                    <p id="confirm-type-hint" className="text-sm text-amber-800">
-                      {typeHint}
-                    </p>
-                  ) : null}
+                  <p
+                    id="confirm-type-hint"
+                    className={`text-sm ${hintShown ? 'text-amber-800' : 'invisible'}`}
+                    aria-hidden={hintShown ? undefined : true}
+                  >
+                    {hintText}
+                  </p>
                 </div>
               ) : null}
               {confirmSeriesMismatch ? (

@@ -206,7 +206,7 @@ class ExportService:
         counted = contributions(documents, library)
         for row in counted:
             doc = row.document
-            cat = doc.expense_category or "other"
+            cat = doc.expense_category or "uncategorized"
             pct = effective_deductible_pct(doc)
             vat = row.vat
             deductible = (vat * pct / 100).quantize(Decimal("0.01"))
@@ -364,7 +364,7 @@ class ExportService:
             doc_data.append([
                 d.document_date.strftime("%d/%m/%Y") if d.document_date else "-",
                 (d.vendor_name or "Desconhecido")[:25],
-                get_expense_category_label(d.expense_category or "other")[:15],
+                get_expense_category_label(d.expense_category or "uncategorized")[:15],
                 _pdf_eur(row.gross),
                 _pdf_eur(row.vat),
                 STATUS_LABELS.get(d.status, d.status),

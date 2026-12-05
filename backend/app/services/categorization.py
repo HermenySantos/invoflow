@@ -22,6 +22,7 @@ EXPENSE_CATEGORIES = {
     "services": "Serviços Prof.",
     "equipment": "Equipamento",
     "other": "Outro",
+    "uncategorized": "Sem categoria",
 }
 
 # ── IRS Deduction Sectors (matching AT e-fatura categories) ──

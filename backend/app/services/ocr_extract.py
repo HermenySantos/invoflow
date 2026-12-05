@@ -39,7 +39,8 @@ _BUYER_HEADER = re.compile(
     r"(?i)^(?:dados\s+do\s+cliente|cliente|adquirente|consumidor|customer)\b|"
     r"\bnif\s+do\s+cliente\b|"
     r"\bcontribuinte\s+cliente\b|"
-    r"^contribuinte\s*:?\s*$"
+    r"^contribuinte\s*:?\s*$|"
+    r"^(?:exm[oa]s?\.?(?:\s*\(s\))?|ex\.?\s*mo\.?)(?=\s|$)"
 )
 _SELLER_HEADER = re.compile(r"(?i)^(?:fornecedor|emitente|vendedor)\b")
 _SELLER_WORD = re.compile(r"(?i)\b(?:fornecedor|emitente|vendedor)\b")
