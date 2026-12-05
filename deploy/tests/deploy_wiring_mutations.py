@@ -47,6 +47,13 @@ def move_copy_after_rollout(text):
     return text.rstrip("\n") + "\n" + copy.group(0).rstrip("\n") + "\n"
 
 
+def _widen_env_glob(text):
+    old = "/opt/invoflow/.env.resend.??????"
+    if old not in text:
+        raise LookupError("resend temp glob is not in deploy.yml")
+    return text.replace(old, "/opt/invoflow/.env.??????")
+
+
 def move_overwrite_to_rollout(text):
     text = sub(OVERWRITE, "")(text)
     return sub(ENVS, ENVS + OVERWRITE)(text)
@@ -102,13 +109,14 @@ MUST_FAIL = {
         "              env_target=.env\n",
     ),
     "drop upsert trap": sub(
-        "              trap 'rm -f \"$resend_tmp\" \"$resend_src\" /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT\n",
+        "              trap 'rm -f \"$resend_tmp\" \"$resend_src\" /opt/invoflow/.resend.tmp /opt/invoflow/.env.resend.??????' EXIT\n",
         "",
     ),
     "drop early resend trap": sub(
-        "            trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT\n",
+        "            trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.resend.??????' EXIT\n",
         "",
     ),
+    "trap glob matches every .env. suffix": lambda text: _widen_env_glob(text),
     "key via command substitution in ssh_deploy": sub(
         "ssh_deploy 'umask 077; rm -f /opt/invoflow/.resend.tmp; cat > /opt/invoflow/.resend.tmp; chmod 600 /opt/invoflow/.resend.tmp' < \"$secretfile\"\n",
         "ssh_deploy 'umask 077; rm -f /opt/invoflow/.resend.tmp; echo \"$(cat \"$secretfile\")\" | cat > /opt/invoflow/.resend.tmp; chmod 600 /opt/invoflow/.resend.tmp' < \"$secretfile\"\n",

@@ -71,7 +71,7 @@ Delete `invoflow_deploy` and `my-prod.env` from your laptop once they're stored 
 
 The Deploy workflow does not put `RESEND_API_KEY` in the SSH action's `envs` list. That list becomes an `export` in the remote shell command, which stays visible in the server's process list for the whole deploy. A separate step writes the deploy key to a mode-600 file on the runner, connects with `StrictHostKeyChecking=accept-new`, and sends the value on ssh's standard input into `/opt/invoflow/.resend.tmp` (mode 600). The value is not a command argument and the step does not use `set -x`.
 
-On the server, right after `cd /opt/invoflow` and before `docker login`, an EXIT trap removes `/opt/invoflow/.resend.tmp` and any stale `/opt/invoflow/.env.??????` temp file. A symlinked `.env` is not supported: the rollout stops with a clear message before `sed` runs, and the trap still deletes the staged key. `sed -i` keeps a trailing CR, so a CRLF file stays CRLF even when `IMAGE_TAG` or `DOMAIN` is the first line.
+On the server, right after `cd /opt/invoflow` and before `docker login`, an EXIT trap removes `/opt/invoflow/.resend.tmp` and a stale upsert temp named `/opt/invoflow/.env.resend.` plus six characters. It does not remove other `.env.` files, such as `.env.backup` or `.env.sample`. A symlinked `.env` is not supported: the rollout stops with a clear message before `sed` runs, and the trap still deletes the staged key. `sed -i` keeps a trailing CR, so a CRLF file stays CRLF even when `IMAGE_TAG` or `DOMAIN` is the first line.
 
 The rollout then reads `.resend.tmp` and deletes it:
 

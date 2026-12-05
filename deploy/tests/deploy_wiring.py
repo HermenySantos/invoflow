@@ -300,11 +300,16 @@ def check(workflow_text: str) -> list[tuple[str, bool, str]]:
     add("awk failure is not ignored", "<<'AWK' ||" not in raw and "\nAWK ||" not in raw, "|| after awk")
     add("upsert uses umask 077", "umask 077" in raw, "umask")
     add("upsert trap removes the temp files",
-        'trap \'rm -f "$resend_tmp" "$resend_src" /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????\' EXIT' in raw,
+        'trap \'rm -f "$resend_tmp" "$resend_src" /opt/invoflow/.resend.tmp /opt/invoflow/.env.resend.??????\' EXIT' in raw,
         "trap")
     add("upsert chmod 600 on the env target", 'chmod 600 "$env_target"' in raw, "chmod")
-    add("upsert mktemp is beside .env", "mktemp ./.env.XXXXXX" in raw, "mktemp")
-    early = "trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT"
+    add("upsert mktemp is beside .env", "mktemp /opt/invoflow/.env.resend.XXXXXX" in raw, "mktemp")
+    add(
+        "trap glob does not match every .env. suffix",
+        ".env.??????" not in raw.replace(".env.resend.??????", ""),
+        "broad .env.?????? glob",
+    )
+    early = "trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.resend.??????' EXIT"
     cd_at, trap_at = raw.find("cd /opt/invoflow\n"), raw.find(early)
     login_at, sed_at, link_at = raw.find("docker login ghcr.io"), raw.find("sed -i"), raw.find("[ -L .env ]")
     add("staged key trap is installed before docker login",
@@ -496,8 +501,9 @@ def run_resend_upsert(
             os.chmod(staged, 0o600)
         env = os.environ.copy()
         env.pop("RESEND_API_KEY", None)
+        rooted = block.replace("/opt/invoflow", tmp)
         proc = subprocess.run(
-            ["bash", "-c", "set -e\n" + prefix + block],
+            ["bash", "-c", "set -e\n" + prefix + rooted],
             cwd=tmp,
             env=env,
             capture_output=True,
@@ -554,7 +560,7 @@ def _stage_run(workflow_text: str) -> str:
     raise LookupError("stage step not found")
 
 
-def _run_rollout(script: str, symlink: bool = False, login_fails: bool = False, stale_env_tmp: bool = False):
+def _run_rollout(script: str, symlink: bool = False, login_fails: bool = False, succeed: bool = False):
     import os
     import stat
     import subprocess
@@ -571,10 +577,18 @@ def _run_rollout(script: str, symlink: bool = False, login_fails: bool = False, 
             (root / ".env").write_bytes(original)
         (root / ".resend.tmp").write_text("re_New_1")
         os.chmod(root / ".resend.tmp", 0o600)
-        stale = root / ".env.ABCDEF"
-        if stale_env_tmp:
-            stale.write_text("stale copy")
-            os.chmod(stale, 0o600)
+        keepers = {}
+        for name in (".env.backup", ".env.sample"):
+            path = root / name
+            path.write_text(f"keep {name}\n")
+            keepers[name] = path.read_text()
+        stale = root / ".env.resend.ABCDEF"
+        stale.write_text("stale resend temp")
+        os.chmod(stale, 0o600)
+        if succeed:
+            script_path = root / "apply-caddy.sh"
+            script_path.write_text("#!/bin/sh\nexit 0\n")
+            script_path.chmod(0o755)
         bindir = root / "bin"
         bindir.mkdir()
         docker = bindir / "docker"
@@ -599,10 +613,11 @@ def _run_rollout(script: str, symlink: bool = False, login_fails: bool = False, 
             "env": env_path.read_bytes() if env_path.exists() and not env_path.is_symlink() else None,
             "staged": (root / ".resend.tmp").exists(),
             "stale": stale.exists(),
+            "keepers": {name: (root / name).read_text() if (root / name).exists() else None for name in keepers},
         }
 
 
-def _run_seds_and_upsert(script: str, block: str):
+def _run_seds_and_upsert(script: str, block: str, initial: bytes):
     import os
     import subprocess
     import tempfile
@@ -610,10 +625,10 @@ def _run_seds_and_upsert(script: str, block: str):
     seds = [line.strip() for line in script.splitlines() if line.strip().startswith("sed -i")]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / ".env").write_bytes(b"IMAGE_TAG=old\r\nDOMAIN=  ex.test  \r\n")
+        (root / ".env").write_bytes(initial)
         (root / ".resend.tmp").write_bytes(b"re_New_1")
         os.chmod(root / ".resend.tmp", 0o600)
-        body = "set -e\n" + "\n".join(seds) + "\n" + block
+        body = "set -e\n" + "\n".join(seds) + "\n" + block.replace("/opt/invoflow", str(root))
         env = os.environ.copy()
         env["IMAGE_TAG"] = "abc123"
         proc = subprocess.run(["bash", "-c", body], cwd=root, env=env, capture_output=True, text=True)
@@ -724,23 +739,44 @@ def check_resend_upsert(workflow_text: str) -> list[tuple[str, bool, str]]:
         f"code={linked['code']} symlink={linked['symlink']} real={linked['real']!r} stderr={linked['stderr']!r}",
     )
 
-    login = _run_rollout(full, login_fails=True, stale_env_tmp=True)
+    login = _run_rollout(full, login_fails=True)
     add(
-        "a failed docker login removes .resend.tmp and stale .env.XXXXXX",
+        "a failed docker login removes only the resend temp files",
         login["code"] != 0
         and not login["staged"]
         and not login["stale"]
+        and login["keepers"] == {".env.backup": "keep .env.backup\n", ".env.sample": "keep .env.sample\n"}
         and login["env"] == b"IMAGE_TAG=old\nDOMAIN=ex.test\n",
-        f"code={login['code']} staged={login['staged']} stale={login['stale']} env={login['env']!r} stderr={login['stderr']!r}",
+        f"code={login['code']} staged={login['staged']} stale={login['stale']} keepers={login['keepers']!r} env={login['env']!r} stderr={login['stderr']!r}",
     )
 
-    crlf_flow = _run_seds_and_upsert(full, block)
+    done = _run_rollout(full, succeed=True)
+    add(
+        "a successful deploy keeps .env.backup and .env.sample",
+        done["code"] == 0
+        and not done["staged"]
+        and not done["stale"]
+        and done["keepers"] == {".env.backup": "keep .env.backup\n", ".env.sample": "keep .env.sample\n"}
+        and b"RESEND_API_KEY=re_New_1\n" in done["env"]
+        and b"IMAGE_TAG=abc123\n" in done["env"],
+        f"code={done['code']} staged={done['staged']} stale={done['stale']} keepers={done['keepers']!r} env={done['env']!r} stderr={done['stderr']!r}",
+    )
+
+    crlf_flow = _run_seds_and_upsert(full, block, b"IMAGE_TAG=old\r\nDOMAIN=  ex.test  \r\n")
     add(
         "IMAGE_TAG and DOMAIN seds keep CRLF on line 1",
         crlf_flow["code"] == 0 and crlf_flow["content"] == (
             b"IMAGE_TAG=abc123\r\nDOMAIN=ex.test\r\nRESEND_API_KEY=re_New_1\r\n"
         ),
         f"code={crlf_flow['code']} content={crlf_flow['content']!r} stderr={crlf_flow['stderr']!r}",
+    )
+    domain_first = _run_seds_and_upsert(full, block, b"DOMAIN=  ex.test  \r\nIMAGE_TAG=old\r\n")
+    add(
+        "DOMAIN on line 1 of a CRLF file stays CRLF",
+        domain_first["code"] == 0 and domain_first["content"] == (
+            b"DOMAIN=ex.test\r\nIMAGE_TAG=abc123\r\nRESEND_API_KEY=re_New_1\r\n"
+        ),
+        f"code={domain_first['code']} content={domain_first['content']!r} stderr={domain_first['stderr']!r}",
     )
 
     for label, value, expect in (

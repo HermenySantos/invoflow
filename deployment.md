@@ -20,7 +20,7 @@ Add a repository secret named `RESEND_API_KEY` (Settings → Secrets and variabl
 
 The value is not passed through the SSH action's `envs` list. That list is copied into the remote shell command (`export NAME='value'`), so it would sit in the server's process list for the whole deploy. A step before the rollout writes `DEPLOY_SSH_KEY` to a mode-600 file on the runner and opens ssh with `StrictHostKeyChecking=accept-new`. Python reads `RESEND_API_KEY` from the environment and the step sends those bytes on ssh's standard input into `/opt/invoflow/.resend.tmp` (mode 600). The value is not a command argument. The step does not use `set -x`.
 
-Right after `cd /opt/invoflow`, and before `docker login`, the rollout installs an EXIT trap that removes `/opt/invoflow/.resend.tmp` and any stale `/opt/invoflow/.env.??????` file. A later trap, installed once the upsert temp file exists, removes that temp file as well. A login or `sed` failure therefore does not leave the staged key behind.
+Right after `cd /opt/invoflow`, and before `docker login`, the rollout installs an EXIT trap that removes `/opt/invoflow/.resend.tmp` and a stale upsert temp named `/opt/invoflow/.env.resend.` plus six characters. Other `.env.` files, such as `.env.backup` or `.env.sample`, are left in place. A later trap, installed once `mktemp /opt/invoflow/.env.resend.XXXXXX` has created the temp file, removes that file as well. A login or `sed` failure therefore does not leave the staged key behind.
 
 A symlinked `.env` is not supported. The rollout stops with a clear message before either `sed -i` runs. `sed -i` would otherwise replace the symlink with a regular file.
 

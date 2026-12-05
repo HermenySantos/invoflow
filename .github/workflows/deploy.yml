@@ -190,7 +190,7 @@ jobs:
             set -e
             cd /opt/invoflow
             # Before docker login, so a login or sed failure still removes the staged key.
-            trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT
+            trap 'rm -f /opt/invoflow/.resend.tmp /opt/invoflow/.env.resend.??????' EXIT
             if [ -L .env ]; then
               echo ".env is a symlink; a symlinked .env is not supported" >&2
               exit 1
@@ -213,8 +213,8 @@ jobs:
               fi
               umask 077
               env_target=.env
-              resend_tmp=$(mktemp ./.env.XXXXXX)
-              trap 'rm -f "$resend_tmp" "$resend_src" /opt/invoflow/.resend.tmp /opt/invoflow/.env.??????' EXIT
+              resend_tmp=$(mktemp /opt/invoflow/.env.resend.XXXXXX)
+              trap 'rm -f "$resend_tmp" "$resend_src" /opt/invoflow/.resend.tmp /opt/invoflow/.env.resend.??????' EXIT
               if [ -f "$env_target" ]; then awk_input=$env_target; else awk_input=/dev/null; fi
               rc=0
               if awk -f - "$awk_input" > "$resend_tmp" <<'AWK'
