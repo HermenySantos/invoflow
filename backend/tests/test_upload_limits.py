@@ -397,3 +397,26 @@ def test_a_hidden_receipt_does_not_block_a_new_row_for_the_same_key(client: Test
     with pytest.raises(IntegrityError):
         db.commit()
     db.rollback()
+
+    # e-Fatura rows reuse a source key when a second invoice is stored.
+    shared = f"efatura/{user.id}/doc:1:FT:ft a/5"
+    db.add(
+        Document(
+            user_id=user.id,
+            storage_key=shared,
+            original_filename="a.efatura",
+            mime_type="application/vnd.invoflow.efatura+json",
+            status="needs_review",
+        )
+    )
+    db.commit()
+    db.add(
+        Document(
+            user_id=user.id,
+            storage_key=shared,
+            original_filename="b.efatura",
+            mime_type="application/vnd.invoflow.efatura+json",
+            status="needs_review",
+        )
+    )
+    db.commit()

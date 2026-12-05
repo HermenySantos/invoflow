@@ -31,6 +31,7 @@ def upgrade() -> None:
                        ) AS rn
                 FROM documents
                 WHERE deleted_at IS NULL
+                  AND storage_key NOT LIKE 'efatura/%'
             ) ranked
             WHERE rn > 1
             """
@@ -47,8 +48,8 @@ def upgrade() -> None:
         "documents",
         ["user_id", "storage_key"],
         unique=True,
-        postgresql_where=sa.text("deleted_at IS NULL"),
-        sqlite_where=sa.text("deleted_at IS NULL"),
+        postgresql_where=sa.text("deleted_at IS NULL AND storage_key NOT LIKE 'efatura/%'"),
+        sqlite_where=sa.text("deleted_at IS NULL AND storage_key NOT LIKE 'efatura/%'"),
     )
 
 
