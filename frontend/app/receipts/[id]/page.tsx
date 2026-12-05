@@ -6,7 +6,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 import { api, Document, AuditEntry, AuditTrailResponse } from '@/lib/api';
 import { DOCUMENT_TYPE_OPTIONS, PRINTED_PAIR_LABEL, SERIES_MISMATCH_DETAIL, SERIES_OVERRIDE_WARNING, confirmTypeForReview, documentTypeLabel, initialReviewEdit, isConcreteDocumentType, linkedRetypeBlocked, saveEditPayload, seriesBlocks, seriesOverrideAllowed } from '@/lib/reviewEdit';
-import { shownPortugueseNif } from '@/lib/nif';
+import { portugueseNifDisplay } from '@/lib/nif';
 import { ImageViewer } from '@/components/review';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { saveErrorMessage } from '@/lib/saveError';
@@ -160,7 +160,6 @@ export default function ReceiptDetailPage() {
   // A suggestion can preselect the confirm control. It stays marked until the person changes it.
   const [confirmType, setConfirmType] = useState('unclassified');
   const [typeTouched, setTypeTouched] = useState(false);
-  const [supplierTouched, setSupplierTouched] = useState(false);
   const [acceptSeriesMismatch, setAcceptSeriesMismatch] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const loadSeq = useRef(0);
@@ -199,7 +198,6 @@ export default function ReceiptDetailPage() {
     setIsEditing(false);
     setConfirmType('unclassified');
     setTypeTouched(false);
-    setSupplierTouched(false);
     setAcceptSeriesMismatch(false);
     setIsLoading(true);
     setError(null);
@@ -222,7 +220,6 @@ export default function ReceiptDetailPage() {
       setIsEditing(false);
       setConfirmType('unclassified');
       setTypeTouched(false);
-      setSupplierTouched(false);
       setAcceptSeriesMismatch(false);
       setEditData({
         vendor_name: '',
@@ -592,7 +589,6 @@ export default function ReceiptDetailPage() {
     isConcreteDocumentType(document.suggested_type) &&
     confirmType === document.suggested_type &&
     !typeTouched;
-  const supplierBlocksConfirm = supplierNeedsConfirm && !typeTouched && !supplierTouched;
   const mustChooseType =
     !!document && !isConcreteDocumentType(document.document_type) && !typeTouched;
   const typeHint = !isConcreteDocumentType(confirmChosen)
@@ -913,19 +909,19 @@ export default function ReceiptDetailPage() {
                     id="edit-vendor-name"
                     type="text"
                     value={editData.vendor_name}
-                    onFocus={() => setSupplierTouched(true)}
                     onChange={(e) => {
-                      setSupplierTouched(true);
                       setEditData(d => ({ ...d, vendor_name: e.target.value }));
                     }}
                     placeholder="Quem emitiu o recibo?"
                     className="input"
-                    aria-describedby={shownPortugueseNif(document.vendor_nif) ? 'edit-vendor-nif' : undefined}
+                    aria-describedby={portugueseNifDisplay(document.vendor_nif) ? 'edit-vendor-nif' : undefined}
                   />
-                  {shownPortugueseNif(document.vendor_nif) ? (
+                  {portugueseNifDisplay(document.vendor_nif) ? (
                     <p id="edit-vendor-nif" className="mt-1 text-sm text-[var(--ff-text-muted)]">
-                      NIF {shownPortugueseNif(document.vendor_nif)!.digits}
-                      {shownPortugueseNif(document.vendor_nif)!.verified ? '' : ' (não verificado)'}
+                      <span aria-hidden="true">{portugueseNifDisplay(document.vendor_nif)!.visible}</span>
+                      <span className="sr-only" aria-label={portugueseNifDisplay(document.vendor_nif)!.label}>
+                        {portugueseNifDisplay(document.vendor_nif)!.label}
+                      </span>
                     </p>
                   ) : null}
                 </div>
@@ -1034,10 +1030,12 @@ export default function ReceiptDetailPage() {
                       <p className="font-semibold text-gray-900 truncate">
                         {document.vendor_name || <span className="text-[var(--ff-text-muted)]">Não detetado</span>}
                       </p>
-                      {shownPortugueseNif(document.vendor_nif) ? (
+                      {portugueseNifDisplay(document.vendor_nif) ? (
                         <p className="text-sm text-[var(--ff-text-muted)]">
-                          NIF {shownPortugueseNif(document.vendor_nif)!.digits}
-                          {shownPortugueseNif(document.vendor_nif)!.verified ? '' : ' (não verificado)'}
+                          <span aria-hidden="true">{portugueseNifDisplay(document.vendor_nif)!.visible}</span>
+                          <span className="sr-only" aria-label={portugueseNifDisplay(document.vendor_nif)!.label}>
+                            {portugueseNifDisplay(document.vendor_nif)!.label}
+                          </span>
                         </p>
                       ) : null}
                       {supplierNeedsConfirm ? (
@@ -1351,11 +1349,7 @@ export default function ReceiptDetailPage() {
             ) : (
               <>
               {supplierNeedsConfirm ? (
-                <p
-                  id="confirm-supplier-hint"
-                  className="mb-3 text-sm text-amber-800"
-                  onClick={() => setSupplierTouched(true)}
-                >
+                <p id="confirm-supplier-hint" className="mb-3 line-clamp-1 text-sm text-amber-800">
                   Fornecedor: <strong>{document.vendor_name || 'não detetado'}</strong> · confirme antes de continuar
                 </p>
               ) : null}
@@ -1412,7 +1406,7 @@ export default function ReceiptDetailPage() {
               <button
                 {...softDisabled(isSaving || saveWait.seconds !== null)}
                 onClick={handleConfirm}
-                disabled={!isConcreteDocumentType(confirmChosen) || mustChooseType || supplierBlocksConfirm || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
+                disabled={!isConcreteDocumentType(confirmChosen) || mustChooseType || (confirmSeriesMismatch && (!confirmCanOverride || !acceptSeriesMismatch))}
                 aria-describedby={confirmDescribedBy}
                 className="btn-primary btn-lg w-full flex items-center justify-center gap-2"
               >

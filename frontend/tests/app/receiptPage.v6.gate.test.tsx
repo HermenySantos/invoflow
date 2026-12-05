@@ -89,7 +89,12 @@ describe('receipt page gate 6', () => {
     expect(screen.queryByText('Escolha o tipo de documento para confirmar.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
-    expect(screen.getByText('NIF 123456002')).toBeInTheDocument();
+    expect(
+      Array.from(document.querySelectorAll('[aria-hidden="true"]')).some(
+        (node) => node.textContent === 'NIF 123 456 002',
+      ),
+    ).toBe(true);
+    expect(document.querySelector('[aria-label="NIF 1 2 3 4 5 6 0 0 2"]')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar dados' }));
     expect(screen.getByLabelText('Tipo de documento')).toHaveValue('unclassified');
@@ -127,7 +132,7 @@ describe('receipt page gate 6', () => {
     expect(confirm).toBeEnabled();
   });
 
-  it('keeps the supplier doubt in the action bar', async () => {
+  it('keeps the supplier doubt in the action bar without blocking confirmation', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(
       receipt({
         field_confidence: { vendor_name: 40 },
@@ -137,12 +142,22 @@ describe('receipt page gate 6', () => {
     renderPage();
     const hint = await screen.findByText(/confirme antes de continuar/);
     expect(hint.closest('[data-testid="receipt-action-bar"]')).not.toBeNull();
+    expect(hint).toHaveClass('line-clamp-1');
+    expect(hint.tagName).toBe('P');
+    fireEvent.change(screen.getByLabelText(/Tipo de documento/), { target: { value: 'FS' } });
+    expect(screen.getByRole('button', { name: 'Está correto' })).toBeEnabled();
   });
 
   it('shows a NIF that fails the check as unverified', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(receipt({ vendor_nif: '123456780' }));
     renderPage();
-    expect(await screen.findByText('NIF 123456780 (não verificado)')).toBeInTheDocument();
+    await screen.findByText('Padaria Exemplo Lda');
+    expect(
+      Array.from(document.querySelectorAll('[aria-hidden="true"]')).some(
+        (node) => node.textContent === 'NIF 123 456 780 (não verificado)',
+      ),
+    ).toBe(true);
+    expect(document.querySelector('[aria-label="NIF 1 2 3 4 5 6 7 8 0 (não verificado)"]')).toBeTruthy();
   });
 
   it('confirms a non-QR receipt only after an explicit type pick, without the suggested number', async () => {

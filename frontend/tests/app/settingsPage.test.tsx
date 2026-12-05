@@ -375,6 +375,8 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
     fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     const input = screen.getByLabelText('Escreva ELIMINAR para confirmar');
     const confirm = screen.getByRole('button', { name: 'Eliminar conta' });
+    expect(confirm).toHaveClass('whitespace-nowrap', 'w-full');
+    expect(confirm.parentElement).toHaveClass('flex-col');
     expect(confirm).toHaveClass('btn-danger');
     expect(confirm).toBeDisabled();
 

@@ -89,8 +89,8 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
                 A eliminação de conta ainda não está disponível.
               </p>
             )}
-            <div className="mt-6 flex gap-3">
-              <button type="button" data-autofocus onClick={close} className="flex-1 btn-secondary btn-md min-h-11">
+            <div className="mt-6 flex flex-col gap-3">
+              <button type="button" data-autofocus onClick={close} className="w-full whitespace-nowrap btn-secondary btn-md min-h-11">
                 Cancelar
               </button>
               <button
@@ -98,7 +98,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
                 onClick={() => setStep(2)}
                 disabled={!enabled}
                 aria-describedby={enabled ? undefined : 'delete-account-unavailable'}
-                className="flex-1 btn-secondary btn-md min-h-11"
+                className="w-full whitespace-nowrap btn-secondary btn-md min-h-11"
               >
                 Continuar
               </button>
@@ -137,15 +137,15 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
             >
               {error ?? ''}
             </p>
-            <div className="mt-6 flex gap-3">
-              <button type="button" onClick={close} disabled={busy} className="flex-1 btn-secondary btn-md min-h-11">
+            <div className="mt-6 flex flex-col gap-3">
+              <button type="button" onClick={close} disabled={busy} className="w-full whitespace-nowrap btn-secondary btn-md min-h-11">
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={!isDeleteConfirmed(typed) || busy}
                 aria-busy={busy || undefined}
-                className="flex-1 btn-danger btn-md min-h-11 gap-2"
+                className="w-full whitespace-nowrap btn-danger btn-md min-h-11 gap-2"
               >
                 {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                 Eliminar conta

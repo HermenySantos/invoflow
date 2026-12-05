@@ -32,3 +32,15 @@ export function shownPortugueseNif(
   if (!/^\d{9}$/.test(nif)) return null;
   return { digits: nif, verified: isValidPortugueseNif(nif) };
 }
+
+/** Visible groups of three, and an accessible name that reads each digit. */
+export function portugueseNifDisplay(
+  value: string | null | undefined,
+): { visible: string; label: string } | null {
+  const shown = shownPortugueseNif(value);
+  if (!shown) return null;
+  const grouped = shown.digits.replace(/(\d{3})(?=\d)/g, '$1 ');
+  const spoken = shown.digits.split('').join(' ');
+  const note = shown.verified ? '' : ' (não verificado)';
+  return { visible: `NIF ${grouped}${note}`, label: `NIF ${spoken}${note}` };
+}

@@ -25,11 +25,12 @@ export function AccountDeletedNotice() {
     }
   }, [params, router]);
 
-  if (!show) return null;
-
   return (
-    <p role="status" className="bg-[#1b4d3e] px-4 py-3 text-center text-sm text-white">
-      {ACCOUNT_DELETED_TEXT}
+    <p
+      role="status"
+      className={show ? 'bg-[#1b4d3e] px-4 py-3 text-center text-sm text-white' : 'sr-only'}
+    >
+      {show ? ACCOUNT_DELETED_TEXT : ''}
     </p>
   );
 }

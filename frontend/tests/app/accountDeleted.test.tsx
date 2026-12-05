@@ -12,7 +12,17 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('account deleted notice', () => {
+  it('mounts an empty status region before there is anything to say', () => {
+    search.value = '';
+    sessionStorage.clear();
+    render(<AccountDeletedNotice />);
+    const status = screen.getByRole('status');
+    expect(status).toBeInTheDocument();
+    expect(status).toHaveTextContent('');
+  });
+
   it('says the account was deleted and drops the query', async () => {
+    search.value = 'conta=eliminada';
     render(<AccountDeletedNotice />);
     expect(await screen.findByRole('status')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
