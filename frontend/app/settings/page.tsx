@@ -7,7 +7,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { SignOutConfirm } from '@/components/settings/SignOutConfirm';
 import { DeleteAccountSheet } from '@/components/settings/DeleteAccountSheet';
 import { RateLimitNotice } from '@/components/RateLimitNotice';
-import { ACCOUNT_DELETED_TEXT } from '@/app/AccountDeletedNotice';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
@@ -44,6 +44,7 @@ function SettingsContent() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [accountDeleted, setAccountDeleted] = useState(false);
   const exportWait = useRetryCountdown();
   const exportEnabled = accountExportEnabled();
   const name = user?.name?.trim();
@@ -60,6 +61,7 @@ function SettingsContent() {
         exportWait.start(wait, rateLimitStatus(wait));
       } else {
         const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+        if (gone) setAccountDeleted(true);
         setExportError(gone ? ACCOUNT_DELETED_TEXT : EXPORT_FAILED);
       }
     } finally {
@@ -158,18 +160,27 @@ function SettingsContent() {
         )}
       </section>
 
-      <section aria-labelledby="danger-heading" className="border-t border-[var(--ff-border)] pt-6">
-        <h2 id="danger-heading" className="text-sm font-semibold text-[var(--ff-danger)]">
-          Zona de perigo
-        </h2>
-        <button
-          type="button"
-          onClick={() => setDeleteOpen(true)}
-          className="mt-3 btn-ghost-danger btn-md min-h-11 -ml-4"
-        >
-          Eliminar conta
-        </button>
-      </section>
+      {accountDeleted ? (
+        <section aria-labelledby="deleted-account-heading" className="border-t border-[var(--ff-border)] pt-6">
+          <h2 id="deleted-account-heading" className="text-sm font-semibold text-[var(--ff-text)]">
+            {ACCOUNT_DELETED_TEXT}
+          </h2>
+          <SignOutSessionButton />
+        </section>
+      ) : (
+        <section aria-labelledby="danger-heading" className="border-t border-[var(--ff-border)] pt-6">
+          <h2 id="danger-heading" className="text-sm font-semibold text-[var(--ff-danger)]">
+            Zona de perigo
+          </h2>
+          <button
+            type="button"
+            onClick={() => setDeleteOpen(true)}
+            className="mt-3 btn-ghost-danger btn-md min-h-11 -ml-4"
+          >
+            Eliminar conta
+          </button>
+        </section>
+      )}
 
       {confirmSignOut && (
         <SignOutConfirm onCancel={() => setConfirmSignOut(false)} onConfirm={() => signOut('/')} />

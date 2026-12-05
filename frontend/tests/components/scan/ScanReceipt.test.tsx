@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { DEMO_AUTH_KEY } from '@/lib/demoUser';
-import { ACCOUNT_DELETED_TEXT } from '@/app/AccountDeletedNotice';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -58,7 +58,9 @@ describe('ScanReceipt upload errors', () => {
     expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
     const upload = screen.getByRole('button', { name: 'Carregar' });
     expect(upload).toBeDisabled();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Terminar sessão' }));
+    const signOut = screen.getByRole('button', { name: 'Terminar sessão' });
+    expect(signOut).toHaveAttribute('aria-describedby', 'upload-deleted-message');
+    await waitFor(() => expect(document.activeElement).toBe(signOut));
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
 
     const callsBefore = vi.mocked(api.uploadFile).mock.calls.length;
@@ -67,6 +69,45 @@ describe('ScanReceipt upload errors', () => {
     });
     expect(upload).toBeDisabled();
     expect(vi.mocked(api.uploadFile).mock.calls.length).toBe(callsBefore);
+  });
+
+  it('keeps the deleted-account message after Cancelar', async () => {
+    localStorage.setItem(DEMO_AUTH_KEY, JSON.stringify({ email: 'qa@example.com', id: 'ignored' }));
+    vi.mocked(api.uploadFile).mockRejectedValue({ status: 410, message: 'gone' });
+    render(
+      <AuthProvider>
+        <ScanReceipt />
+      </AuthProvider>,
+    );
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([1])], 'nota.jpg', { type: 'image/jpeg' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(ACCOUNT_DELETED_TEXT);
+  });
+
+  it('does not move focus when Terminar sessão is not asked to', async () => {
+    render(
+      <AuthProvider>
+        <div>
+          <button type="button">Antes</button>
+          <SignOutSessionButton />
+        </div>
+      </AuthProvider>,
+    );
+    const before = screen.getByRole('button', { name: 'Antes' });
+    before.focus();
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+    });
+    expect(document.activeElement).toBe(before);
   });
 
   it('shows the format message when the chosen file is not an image or a PDF', async () => {

@@ -10,17 +10,27 @@ export const ACCOUNT_DELETED_KEY = 'invoflow-conta-eliminada';
 export function SignOutSessionButton({
   className = 'btn-secondary btn-md mt-4 min-h-11',
   autoFocus = false,
+  describedBy,
 }: {
   className?: string;
   autoFocus?: boolean;
+  describedBy?: string;
 }) {
   const { signOut } = useAuth();
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (autoFocus) ref.current?.focus();
+    if (!autoFocus) return;
+    const frame = requestAnimationFrame(() => ref.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [autoFocus]);
   return (
-    <button ref={ref} type="button" onClick={() => signOut('/')} className={className}>
+    <button
+      ref={ref}
+      type="button"
+      onClick={() => signOut('/')}
+      className={className}
+      aria-describedby={describedBy}
+    >
       Terminar sessão
     </button>
   );

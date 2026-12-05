@@ -119,7 +119,7 @@ export function ScanReceipt() {
     }
     setPreviewUrl(null);
     setSelectedFile(null);
-    setError(null);
+    if (!accountDeleted.current) setError(null);
     // Its text says the file is still selected, so it no longer applies; the region stays and empties.
     uploadWait.clear();
     setState('idle');
@@ -198,8 +198,10 @@ export function ScanReceipt() {
 
             {error && (
               <div className="card p-3 bg-red-50 border-red-200" role="alert">
-                <p className="text-sm text-red-700">{error}</p>
-                {error === ACCOUNT_DELETED_TEXT ? <SignOutSessionButton autoFocus /> : null}
+                <p id={error === ACCOUNT_DELETED_TEXT ? 'upload-deleted-message' : undefined} className="text-sm text-red-700">{error}</p>
+                {error === ACCOUNT_DELETED_TEXT ? (
+                  <SignOutSessionButton autoFocus describedBy="upload-deleted-message" />
+                ) : null}
               </div>
             )}
           </>

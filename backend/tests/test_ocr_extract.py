@@ -329,8 +329,8 @@ def test_lastnif_and_srjoao_images_keep_the_issuer_nif():
 
 
 def test_a_heading_with_no_buyer_nif_keeps_the_issuer():
-    assert extract_portuguese_nif("Cliente\n\nCafe Exemplo\nNIF: 123456002") == "123456002"
-    assert extract_portuguese_nif("Exmo. Sr.\nCafe Exemplo\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Cliente\nTotal\nCafe Exemplo\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo. Sr.\nTotal\nCafe Exemplo\nNIF: 123456002") == "123456002"
     assert extract_portuguese_nif("Exmo. Sr.\nNIF: 123456780\nNIF: 123456002") == "123456002"
     assert extract_portuguese_nif("Cliente: Maria\nNIF: 123456780\nNIF: 123456002") == "123456002"
 

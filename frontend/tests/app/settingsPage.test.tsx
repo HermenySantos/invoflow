@@ -257,6 +257,8 @@ describe('Exportar os meus dados', () => {
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(alert).toHaveTextContent('A sua conta foi eliminada.');
     expect(alert).not.toHaveTextContent('Tente novamente');
+    expect(screen.queryByRole('button', { name: 'Eliminar conta' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Terminar sessão' }).length).toBeGreaterThan(0);
   });
 
   it('shows an error toast when the export fails, and clears it on Fechar', async () => {
