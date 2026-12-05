@@ -1,5 +1,8 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { AuthProvider } from '@/components/providers/AuthProvider';
+import { DEMO_AUTH_KEY } from '@/lib/demoUser';
+import { ACCOUNT_DELETED_TEXT } from '@/app/AccountDeletedNotice';
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -31,6 +34,26 @@ describe('ScanReceipt upload errors', () => {
     vi.mocked(api.uploadFile).mockRejectedValue({ message: FORMAT_MESSAGE, status: 415 });
     chooseFile();
     expect(await screen.findByText(FORMAT_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
+  });
+
+  it('offers to end the session when the account was deleted', async () => {
+    localStorage.setItem(DEMO_AUTH_KEY, JSON.stringify({ email: 'qa@example.com', id: 'ignored' }));
+    vi.mocked(api.uploadFile).mockRejectedValue({ status: 410, message: 'gone' });
+    render(
+      <AuthProvider>
+        <ScanReceipt />
+      </AuthProvider>,
+    );
+    const input = document.querySelector(
+      'input[type="file"][accept="image/*,application/pdf"]',
+    ) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([new Uint8Array([1, 2, 3])], 'nota.heic', { type: 'image/heic' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar' }));
+    expect(await screen.findByText(ACCOUNT_DELETED_TEXT)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
     expect(screen.queryByText('O carregamento falhou. Tente outra vez.')).not.toBeInTheDocument();
   });
 

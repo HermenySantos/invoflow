@@ -152,6 +152,7 @@ describe('/settings', () => {
       '/api/account',
       expect.objectContaining({ method: 'DELETE' }),
     );
+    expect(sessionStorage.getItem('invoflow-conta-eliminada')).toBe('1');
     expect(hardNavigate).toHaveBeenCalledWith('/?conta=eliminada');
   });
 
@@ -364,6 +365,22 @@ describe('delete account, when an API exists and NEXT_PUBLIC_ACCOUNT_DELETE=1', 
   it('stays at step 1 with the flag off, even with an API', () => {
     render(<DeleteAccountSheet onClose={vi.fn()} onDelete={vi.fn()} onDeleted={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Continuar' })).toBeDisabled();
+  });
+
+  it('sends the delete request once when Eliminar conta is pressed twice', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ACCOUNT_DELETE', '1');
+    let release: () => void = () => {};
+    const onDelete = vi.fn(() => new Promise<void>((resolve) => {
+      release = resolve;
+    }));
+    render(<DeleteAccountSheet onClose={vi.fn()} onDelete={onDelete} onDeleted={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    fireEvent.change(screen.getByLabelText('Escreva ELIMINAR para confirmar'), { target: { value: 'ELIMINAR' } });
+    const confirm = screen.getByRole('button', { name: 'Eliminar conta' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    release();
   });
 
   it('enables the danger button only for exact ELIMINAR, then reports success', async () => {

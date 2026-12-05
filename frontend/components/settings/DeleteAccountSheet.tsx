@@ -39,6 +39,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
+  const busyRef = useRef(false);
 
   const close = () => {
     if (!busy) onClose();
@@ -49,7 +50,8 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
   }, [step, busy, error]);
 
   const confirm = async () => {
-    if (!onDelete || !isDeleteConfirmed(typed) || busy) return;
+    if (!onDelete || !isDeleteConfirmed(typed) || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -57,6 +59,7 @@ export function DeleteAccountSheet({ onClose, onDelete, onDeleted }: DeleteAccou
       onDeleted();
     } catch (err) {
       setError(deleteFailureText(err));
+      busyRef.current = false;
       setBusy(false);
     }
   };

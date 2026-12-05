@@ -29,6 +29,16 @@ describe('rateLimitWait', () => {
     expect(rateLimitWait({ status: 429, message: BACKEND_DETAIL(17), retryAfter: null })).toBe(17);
   });
 
+  it('reads a wait written in minutes', () => {
+    expect(
+      rateLimitWait({
+        status: 429,
+        message: 'Demasiados pedidos. Aguarde 60 minutos e tente novamente.',
+        retryAfter: null,
+      }),
+    ).toBe(3600);
+  });
+
   it('uses the longest window when a 429 says nothing about the wait', () => {
     expect(rateLimitWait({ status: 429, message: 'Too Many Requests', retryAfter: null })).toBe(
       RATE_LIMIT_FALLBACK_SECONDS,

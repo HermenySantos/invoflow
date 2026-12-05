@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ModalLayer } from '@/components/layout/ModalLayer';
 import { api, Document, AuditEntry, AuditTrailResponse } from '@/lib/api';
@@ -251,7 +252,8 @@ export default function ReceiptDetailPage() {
       } catch (err) {
         if (cancelled || seq !== loadSeq.current) return;
         setDocument(null);
-        setError('Não foi possível carregar o recibo.');
+        const gone = typeof err === 'object' && err !== null && 'status' in err && Number((err as { status: unknown }).status) === 410;
+        setError(gone ? ACCOUNT_DELETED_TEXT : 'Não foi possível carregar o recibo.');
         console.error(err);
       } finally {
         if (!cancelled && seq === loadSeq.current) setIsLoading(false);
@@ -718,9 +720,13 @@ export default function ReceiptDetailPage() {
           <div className="card p-6 text-center">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
             <p className="text-gray-600 mb-4">{error}</p>
-            <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
-              Tentar de novo
-            </button>
+            {error === ACCOUNT_DELETED_TEXT ? (
+              <SignOutSessionButton />
+            ) : (
+              <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
+                Tentar de novo
+              </button>
+            )}
           </div>
         ) : document ? (
           <>
@@ -1249,9 +1255,13 @@ export default function ReceiptDetailPage() {
           <div className="card p-6 text-center">
             <AlertCircle className="w-12 h-12 text-danger-500 mx-auto mb-3" />
             <p className="text-gray-600 mb-4">{error || 'Não foi possível carregar o recibo.'}</p>
-            <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
-              Tentar de novo
-            </button>
+            {error === ACCOUNT_DELETED_TEXT ? (
+              <SignOutSessionButton />
+            ) : (
+              <button onClick={() => setReloadKey((key) => key + 1)} className="btn-secondary btn-md">
+                Tentar de novo
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1373,7 +1383,15 @@ export default function ReceiptDetailPage() {
                     className={`text-sm ${hintShown ? 'text-amber-800' : 'invisible'}`}
                     aria-hidden={hintShown ? undefined : true}
                   >
-                    {hintText}
+                    {hintText.includes('Escolha-o') ? (
+                      <>
+                        {hintText.slice(0, hintText.indexOf('Escolha-o'))}
+                        <span className="whitespace-nowrap">Escolha-o</span>
+                        {hintText.slice(hintText.indexOf('Escolha-o') + 'Escolha-o'.length)}
+                      </>
+                    ) : (
+                      hintText
+                    )}
                   </p>
                 </div>
               ) : null}

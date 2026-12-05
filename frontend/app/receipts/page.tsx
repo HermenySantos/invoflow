@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from "react";
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PtDateInput } from '@/components/forms/PtDateInput';
 import { api, Document } from '@/lib/api';
@@ -96,7 +97,7 @@ export default function ReceiptsPage() {
       if (data.documents.length > 0) setHasSeenDocuments(true);
     } catch (err) {
       const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status: unknown }).status) : 0;
-      setError(status === 410 ? 'A sua conta foi eliminada.' : 'Não foi possível carregar os recibos.');
+      setError(status === 410 ? ACCOUNT_DELETED_TEXT : 'Não foi possível carregar os recibos.');
       console.error(err);
     } finally {
       setIsLoading(false);
@@ -265,13 +266,16 @@ export default function ReceiptsPage() {
               aria-hidden="true"
             />
             <p className="text-gray-600">{error}</p>
-            <button
-              onClick={() => fetchDocuments(activeCategory)}
-              className="btn-secondary btn-md mt-4"
-              aria-label="Tentar carregar de novo"
-            >
-              Tentar de novo
-            </button>
+            {error === ACCOUNT_DELETED_TEXT ? (
+              <SignOutSessionButton />
+            ) : (
+              <button
+                onClick={() => fetchDocuments(activeCategory)}
+                className="btn-secondary btn-md mt-4"
+              >
+                Tentar de novo
+              </button>
+            )}
           </div>
         ) : documents.length === 0 && !hasFilters ? (
           <div className="card p-8 text-center">

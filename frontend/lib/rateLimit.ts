@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 export const RATE_LIMIT_FALLBACK_SECONDS = 60;
 
 const DETAIL_WAIT = /Aguarde (\d+) s/;
+const DETAIL_MINUTES = /Aguarde (\d+) minutos?/;
 
 /** Seconds from a Retry-After value: delay-seconds or an HTTP-date (RFC 9110 §10.2.3). */
 export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | null {
@@ -30,8 +31,12 @@ export function rateLimitWait(err: unknown): number | null {
   if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
     return Math.ceil(retryAfter);
   }
-  const fromDetail = typeof message === 'string' ? DETAIL_WAIT.exec(message)?.[1] : undefined;
-  if (fromDetail && Number(fromDetail) > 0) return Number(fromDetail);
+  if (typeof message === 'string') {
+    const seconds = DETAIL_WAIT.exec(message)?.[1];
+    if (seconds && Number(seconds) > 0) return Number(seconds);
+    const minutes = DETAIL_MINUTES.exec(message)?.[1];
+    if (minutes && Number(minutes) > 0) return Number(minutes) * 60;
+  }
   return RATE_LIMIT_FALLBACK_SECONDS;
 }
 

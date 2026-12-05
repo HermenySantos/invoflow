@@ -220,7 +220,21 @@ def test_deleted_token_cannot_ask_for_an_upload_url(client: TestClient):
         headers=headers,
     )
     assert upload.status_code == 410
-    assert upload.json()["detail"] == "Esta conta foi eliminada."
+    assert upload.json()["detail"] == "A sua conta foi eliminada."
+
+
+def test_a_signed_upload_from_before_the_erase_is_refused(client: TestClient):
+    headers = _headers("put-gone")
+    issued = client.post(
+        "/api/documents/upload-url",
+        json={"filename": "tarde.jpg", "content_type": "image/jpeg"},
+        headers=headers,
+    )
+    assert issued.status_code == 200
+    assert client.delete("/api/account", headers=headers).status_code == 204
+    stored = client.put(issued.json()["upload_url"], content=b"tarde")
+    assert stored.status_code == 410
+    assert stored.json()["detail"] == "A sua conta foi eliminada."
 
 
 def test_erase_calls_clerk_when_the_user_is_not_a_demo(client: TestClient, db: Session, monkeypatch):

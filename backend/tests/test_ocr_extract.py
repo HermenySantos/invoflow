@@ -272,6 +272,33 @@ def test_plain_nif_in_a_buyer_block_is_not_the_issuer():
     assert extract_portuguese_nif("Contribuinte 500829993") == "500829993"
 
 
+def test_saint_and_shop_names_keep_the_issuer_nif():
+    for name in ("S. Bento Pastelaria", "S. João", "Sr. Frango", "Sra. Bifana"):
+        text = f"{name}\nNIF: 123456002\nCliente\nNIF: 123456789"
+        assert extract_portuguese_nif(text) == "123456002", name
+
+
+def test_exmo_senhor_and_a_name_on_the_same_line_are_the_buyer():
+    assert extract_portuguese_nif("Exmo Senhor\nNIF: 123456789\nPadaria Lda\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo. Senhor\nNIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo. Sr. João Silva\nNIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Excelentíssimo Senhor\nNIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Para: Exmo. Sr. Maria NIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("EXM0 Sr.\nNIF: 123456789\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exrnos Srs.\nNIF: 123456789\nNIF: 123456002") == "123456002"
+
+
+def test_a_heading_with_no_buyer_nif_keeps_the_issuer():
+    assert extract_portuguese_nif("Cliente\n\nCafe Exemplo\nNIF: 123456002") == "123456002"
+    assert extract_portuguese_nif("Exmo. Sr.\nNIF: 123456780\nNIF: 123456002") == "123456002"
+
+
+def test_a_thank_you_line_does_not_hide_the_issuer_nif():
+    assert extract_portuguese_nif(
+        "Exmo cliente, obrigado\nNIF: 123456002\nOutra Loja\nNIF: 123456789"
+    ) == "123456002"
+
+
 def test_a_buyer_heading_without_a_nif_does_not_hide_the_issuer():
     assert extract_portuguese_nif("Exmo cliente, obrigado\nCafe Exemplo Lda\nNIF: 123456002") == "123456002"
     assert extract_portuguese_nif("Exmos. Clientes: bem-vindos\nNIF: 123456002") == "123456002"

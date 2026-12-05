@@ -44,8 +44,8 @@ _BUYER_HEADER = re.compile(
     r"|^nif do cliente\b"
     r"|^contribuinte cliente\b"
     r"|^contribuinte\s*$"
-    r"|^exm[oa]s?(?:\s+(?:srs?|sras?|senhores?|senhoras?|clientes?))?\s*$"
-    r"|^sr?a?\s+\S"
+    r"|^exm[oa]s?(?:\s+(?:srs?|sras?|senhor(?:es)?|senhoras?|clientes?))?(?:\s+\S+){0,4}\s*$"
+    r"|^sra?\s+[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ][\w'’-]+\s+[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ]"
 )
 _BUYER_FOOTER = re.compile(r"(?i)obrigad|bem[\s-]?vind")
 _BUYER_WINDOW = 4
@@ -332,7 +332,9 @@ def _normalise_buyer_line(line: str) -> str:
     text = re.sub(r"(?i)(?<=exm)a?\.?\s*[º°]", "o", text)
     text = re.sub(r"(?i)(?<=exm)a\.?\s*ª", "a", text)
     text = text.replace("º", "o").replace("ª", "a").replace("°", "o")
+    text = re.sub(r"(?i)exrnos", "exmos", text)
     text = re.sub(r"(?i)exrno", "exmo", text)
+    text = re.sub(r"(?i)exm0", "exmo", text)
     text = re.sub(r"(?i)cl[1í]ente", "cliente", text)
     text = re.sub(r"(?i)excelent[ií]ssim[oa]s?", "exmo", text)
     text = re.sub(r"(?i)\bex\s*\.\s*m([oa]s?)\b", r"exm\1", text)
@@ -344,7 +346,17 @@ def _normalise_buyer_line(line: str) -> str:
 def _is_buyer_header_line(line: str) -> bool:
     if not line or _BUYER_FOOTER.search(line) or _COMPANY_SUFFIX.search(line):
         return False
-    return bool(_BUYER_HEADER.match(_normalise_buyer_line(line)))
+    normalised = _normalise_buyer_line(line)
+    if not _BUYER_HEADER.match(normalised):
+        return False
+    # "Exmo Café" is a shop. A salutation continues with Sr, Senhor or a person.
+    if re.match(r"(?i)^exm[oa]", normalised) and not re.match(
+        r"(?i)^exm[oa]s?(?:\s+(?:srs?|sras?|senhor(?:es)?|senhoras?|clientes?|drs?|dras?))?\s*$"
+        r"|^(?:exm[oa]s?\s+(?:srs?|sras?|senhor(?:es)?|senhoras?)\b)",
+        normalised,
+    ):
+        return False
+    return True
 
 
 def _is_issuer_line(line: str) -> bool:
@@ -390,7 +402,16 @@ def _buyer_block_nifs(text: str) -> set[str]:
                 break
         if claimed:
             customer.update(nifs)
-    return customer
+    if not customer:
+        return set()
+    # The last NIF on the page is the issuer's when the block never held its own.
+    last = None
+    for line in reversed(lines):
+        found = _nifs_on_line(line)
+        if found:
+            last = found[-1]
+            break
+    return {nif for nif in customer if nif != last}
 
 
 def _is_seller_clause(line: str, start: int) -> bool:
@@ -408,7 +429,7 @@ def _is_customer_label(text: str, start: int) -> bool:
     before = re.split(r"[/|;]", before)[-1]
     if CUSTOMER_LABEL.search(_normalise_buyer_line(before)):
         return True
-    if re.match(r"(?i)^exm[oa]", _normalise_buyer_line(before.strip())):
+    if re.search(r"(?i)\b(?:para\s*:|exm[oa]|exm0|exrno)", _normalise_buyer_line(before)):
         return True
     window = text[start : min(line_end, start + 28)]
     return bool(re.search(r"(?i)nif\s+cliente|contribuinte\s+cliente", window))

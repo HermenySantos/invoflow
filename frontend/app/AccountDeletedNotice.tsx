@@ -2,9 +2,19 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useAuth } from '@/components/providers/AuthProvider';
 
 export const ACCOUNT_DELETED_TEXT = 'A sua conta foi eliminada.';
 export const ACCOUNT_DELETED_KEY = 'invoflow-conta-eliminada';
+
+export function SignOutSessionButton({ className = 'btn-secondary btn-md mt-4' }: { className?: string }) {
+  const { signOut } = useAuth();
+  return (
+    <button type="button" onClick={() => signOut('/')} className={className}>
+      Terminar sessão
+    </button>
+  );
+}
 
 /** Shown once after Eliminar conta, then the query is removed. */
 export function AccountDeletedNotice() {
@@ -13,18 +23,17 @@ export function AccountDeletedNotice() {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    let frame = 0;
-    const marked = sessionStorage.getItem(ACCOUNT_DELETED_KEY) === '1';
-    if (params.get('conta') === 'eliminada' && !marked) {
-      router.replace('/');
+    if (sessionStorage.getItem(ACCOUNT_DELETED_KEY) === '1') setShow(true);
+  }, [params]);
+
+  useEffect(() => {
+    if (!show) {
+      if (params.get('conta') === 'eliminada') router.replace('/');
       return;
     }
-    if (!marked) return;
     sessionStorage.removeItem(ACCOUNT_DELETED_KEY);
-    frame = requestAnimationFrame(() => setShow(true));
     if (params.get('conta') === 'eliminada') router.replace('/');
-    return () => cancelAnimationFrame(frame);
-  }, [params, router]);
+  }, [show, params, router]);
 
   return (
     <p

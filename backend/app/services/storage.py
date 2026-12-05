@@ -309,11 +309,16 @@ class StorageService:
             except ValueError:
                 return False
 
+        from botocore.exceptions import ClientError
+
         try:
             self.s3_client.head_object(Bucket=self.bucket_name, Key=storage_key)
             return True
-        except Exception:
-            return False
+        except ClientError as exc:
+            code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                return False
+            raise
 
 
 _storage_service: Optional[StorageService] = None

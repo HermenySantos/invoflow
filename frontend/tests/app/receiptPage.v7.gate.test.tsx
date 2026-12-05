@@ -228,6 +228,14 @@ describe('receipt page gate 7', () => {
     });
   });
 
+  it('offers to end the session when the account was deleted', async () => {
+    vi.mocked(api.getDocument).mockRejectedValue({ status: 410, message: 'gone' });
+    renderPage();
+    expect(await screen.findByText('A sua conta foi eliminada.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminar sessão' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).not.toBeInTheDocument();
+  });
+
   it('drops the previous receipt when the next fetch fails', async () => {
     vi.mocked(api.getDocument).mockImplementation(async (id: string) => {
       if (id === 'doc-b') throw new Error('missing');

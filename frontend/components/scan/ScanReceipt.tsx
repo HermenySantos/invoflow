@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from 'next/navigation';
+import { ACCOUNT_DELETED_TEXT, SignOutSessionButton } from '@/app/AccountDeletedNotice';
 import { api } from '@/lib/api';
 import { rateLimitWait, useRetryCountdown } from '@/lib/rateLimit';
 import { softDisabled } from '@/lib/softDisabled';
@@ -92,7 +93,13 @@ export function ScanReceipt() {
           : '';
       const status =
         typeof err === 'object' && err !== null && 'status' in err ? Number(err.status) : 0;
-      setError(status === 415 && message ? message : 'O carregamento falhou. Tente outra vez.');
+      setError(
+        status === 410
+          ? ACCOUNT_DELETED_TEXT
+          : status === 415 && message
+            ? message
+            : 'O carregamento falhou. Tente outra vez.',
+      );
       setState('error');
     }
   };
@@ -178,6 +185,7 @@ export function ScanReceipt() {
             {error && (
               <div className="card p-3 bg-red-50 border-red-200">
                 <p className="text-sm text-red-700">{error}</p>
+                {error === ACCOUNT_DELETED_TEXT ? <SignOutSessionButton /> : null}
               </div>
             )}
           </>

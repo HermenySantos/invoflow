@@ -593,7 +593,7 @@ def get_or_create_user(db: Session, current_user: CurrentUser) -> User:
     ):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="Esta conta foi eliminada.",
+            detail="A sua conta foi eliminada.",
         )
     user = db.query(User).filter(User.clerk_id == current_user.user_id).first()
     if not user:
@@ -632,7 +632,7 @@ async def get_upload_url(
     if account_was_deleted(db, current_user.user_id):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="Esta conta foi eliminada.",
+            detail="A sua conta foi eliminada.",
         )
     storage = get_storage_service()
     storage_key = storage.generate_storage_key(current_user.user_id, upload_request.filename)

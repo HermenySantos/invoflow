@@ -14,6 +14,15 @@ from app.core.config import get_settings
 
 settings = get_settings()
 
+def rate_limit_message(seconds: int) -> str:
+    """Whole minutes when the wait is at least a minute. Shorter waits stay in seconds."""
+    if seconds >= 60 and seconds % 60 == 0:
+        minutes = seconds // 60
+        unit = "minuto" if minutes == 1 else "minutos"
+        return f"Demasiados pedidos. Aguarde {minutes} {unit} e tente novamente."
+    return f"Demasiados pedidos. Aguarde {seconds} s e tente novamente."
+
+
 RATE_LIMITED_MESSAGE = "Demasiados pedidos. Aguarde {seconds} s e tente novamente."
 
 

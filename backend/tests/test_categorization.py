@@ -1,4 +1,11 @@
-from app.services.categorization import categorize_document
+from app.services.categorization import EXPENSE_CATEGORIES, categorize_document, get_expense_category_label
+
+
+def test_a_missing_category_is_sem_categoria_and_other_stays_outro():
+    assert EXPENSE_CATEGORIES["uncategorized"] == "Sem categoria"
+    assert get_expense_category_label("uncategorized") == "Sem categoria"
+    assert EXPENSE_CATEGORIES["other"] == "Outro"
+    assert get_expense_category_label("other") == "Outro"
 
 
 def test_longer_vendor_pattern_wins():

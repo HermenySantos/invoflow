@@ -92,7 +92,7 @@ async def mock_upload(
     if account_was_deleted(db, owner):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="Esta conta foi eliminada.",
+            detail="A sua conta foi eliminada.",
         )
 
     if not verify_mock_signature(storage_key, expires, signature):

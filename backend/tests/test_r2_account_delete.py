@@ -59,6 +59,47 @@ def _seed(db: Session, client_s3, clerk_id: str) -> None:
     client_s3.put_object(Bucket="invoflow-test", Key=f"{clerk_id}/stray.bin", Body=b"stray")
 
 
+def test_list_prefix_follows_the_continuation_token(r2, monkeypatch):
+    storage, _client = r2
+
+    class Paging:
+        def list_objects_v2(self, **kwargs):
+            if kwargs.get("ContinuationToken") == "next":
+                return {"Contents": [{"Key": "user_r2/b.txt"}], "IsTruncated": False}
+            return {
+                "Contents": [{"Key": "user_r2/a.txt"}],
+                "IsTruncated": True,
+                "NextContinuationToken": "next",
+            }
+
+    monkeypatch.setattr(storage, "s3_client", Paging())
+    assert set(storage.list_prefix("user_r2/")) == {"user_r2/a.txt", "user_r2/b.txt"}
+
+
+def test_a_head_error_keeps_the_erase_from_calling_clerk(r2, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    from app.services.account_delete import AccountEraseError, _finish_files_and_clerk
+
+    storage, client = r2
+    client.put_object(Bucket="invoflow-test", Key="user_r2/a.txt", Body=b"a")
+
+    def deny(**_kwargs):
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "DeleteObject")
+
+    def head_fails(**_kwargs):
+        raise ClientError({"Error": {"Code": "500", "Message": "down"}}, "HeadObject")
+
+    monkeypatch.setattr(storage.s3_client, "delete_object", deny)
+    monkeypatch.setattr(storage.s3_client, "head_object", head_fails)
+    called = []
+    monkeypatch.setattr("app.services.account_delete.delete_clerk_user", lambda cid: called.append(cid))
+    with pytest.raises(AccountEraseError) as raised:
+        _finish_files_and_clerk("user_r2", delete_clerk=True)
+    assert raised.value.code == "files_failed"
+    assert called == []
+
+
 def test_r2_delete_removes_objects_and_calls_clerk(client: TestClient, db: Session, r2, monkeypatch):
     storage, s3 = r2
     clerk_id = f"user_{uuid.uuid4().hex[:8]}"

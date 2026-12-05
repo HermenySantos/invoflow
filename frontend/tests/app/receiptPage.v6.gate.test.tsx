@@ -88,6 +88,7 @@ describe('receipt page gate 6', () => {
     expect(confirm).toHaveAccessibleDescription(SUGGESTED_TYPE_HINT);
     expect(document.getElementById('confirm-type-hint')).not.toHaveClass('invisible');
     expect(document.getElementById('confirm-type-hint')).toHaveTextContent(SUGGESTED_TYPE_HINT);
+    expect(document.querySelector('#confirm-type-hint .whitespace-nowrap')).toHaveTextContent('Escolha-o');
     expect(screen.queryByRole('button', { name: /Usar sugestão|Usar n/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Sugestão: Fatura').length).toBeGreaterThan(0);
     expect(screen.getByText('NIF 123 456 002')).toBeInTheDocument();
@@ -167,12 +168,18 @@ describe('receipt page gate 6', () => {
   });
 
   it('sends one confirmation when Está correto is pressed twice', async () => {
+    let release: () => void = () => {};
+    updateDocument.mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve(receipt());
+    }));
     renderPage();
     const select = await screen.findByLabelText(/Tipo de documento/);
     fireEvent.change(select, { target: { value: 'FT' } });
     const confirm = screen.getByRole('button', { name: 'Está correto' });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
+    expect(updateDocument).toHaveBeenCalledTimes(1);
+    release();
     await waitFor(() => expect(updateDocument).toHaveBeenCalledTimes(1));
   });
 
